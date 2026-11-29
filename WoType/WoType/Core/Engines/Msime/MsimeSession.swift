@@ -721,7 +721,8 @@ final class MsimeSession {
 
     /// 停多久算停下来：平时键间隔中位数的 2 倍，限在 0.3～0.8 秒；还没攒够间隔时 0.4 秒。
     /// 停顿重排要等真停下来：大模型排好的首选，下一个键按键时引擎不带大模型重新解码，又会退回去；
-    /// 连打中途就排，首选会在两种写法之间来回跳（水杉 macOS 宿主固定 0.15 秒，连打时也会碰到）。private var pauseDelay: TimeInterval {
+    /// 连打中途就排，首选会在两种写法之间来回跳（水杉 macOS 宿主固定 0.15 秒，连打时也会碰到）。
+    private var pauseDelay: TimeInterval {
         guard keyGaps.count >= 3 else { return 0.4 }
         let median = keyGaps.sorted()[keyGaps.count / 2]
         return min(max(median * 2, 0.3), 0.8)
