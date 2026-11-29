@@ -899,7 +899,7 @@ impl Session {
         self.items.iter().map(|i| i.text.clone()).collect()
     }
 
-    /// 当前状态的 JSON 快照，顺带取走要上屏的文字和学习次数。字段见 docs/02-架构设计.md §3。
+    /// 当前状态的 JSON 快照，顺带取走要上屏的文字和学习次数。字段
     pub fn snapshot(&mut self, handled: bool) -> String {
         let commit = self.take_commit();
         let learned = std::mem::take(&mut self.learned);

@@ -2,9 +2,8 @@
 //  PinyinEngine.swift
 //  WoType
 //
-//  拼音引擎的接口：水杉（MsimeHost / MsimeSession，默认）和万象（RimeEngine / RimeSession，librime，docs/22）可以切换（docs/15）。
-//  InputController、设置、启动只认这里的协议，不直接碰某个引擎；两边都返回 Snapshot。
-//  每个引擎的逻辑都在它自己的文件里，这里只做转接。
+//  拼音引擎的接口：按键进、快照出。有哪些引擎、各自的声明和界面在 Engines/（EngineCatalog、EngineRegistry）。
+//  InputController、设置、启动只认这里的协议，不直接碰某个引擎；都返回 Snapshot。
 //
 
 import Foundation
@@ -34,11 +33,14 @@ protocol PinyinSession: AnyObject {
     var wantsContext: Bool { get }
     /// 光标前的文字，只对紧接着的那一次按键有效
     func setContext(_ text: String)
+    /// 要光标前的几个字（UTF-16）
+    var contextLength: Int { get }
 }
 
 extension PinyinSession {
     var wantsContext: Bool { false }
     func setContext(_ text: String) {}
+    var contextLength: Int { 8 }
 }
 
 /// 一个拼音引擎：准备数据、给出会话。
@@ -61,11 +63,12 @@ enum PinyinEngines {
     /// 当前的拼音引擎（设置里的 pinyinEngine，默认水杉）
     static var current: PinyinEngine { engine(Settings.shared.config.pinyinEngine) }
 
+    /// 引擎 id 对应的引擎（EngineRegistry）
     static func engine(_ name: String) -> PinyinEngine {
-        name == "wanxiang" ? RimeEngine.shared : MsimeHost.shared
+        EngineRegistry.frontend(name).engine
     }
 
-    static var all: [PinyinEngine] { [MsimeHost.shared, RimeEngine.shared] }
+    static var all: [PinyinEngine] { EngineRegistry.frontends.map(\.engine) }
 
     /// 设置里换了引擎（Settings.update 调，这时 current 已经是新的）：旧的打了一半的丢掉、停下，新的开始准备。
     /// 输入框下次按键就用新引擎的会话
@@ -78,26 +81,4 @@ enum PinyinEngines {
         current.prepare()
         Log.input.info("拼音引擎换成 \(Settings.shared.config.pinyinEngine, privacy: .public)")
     }
-}
-
-// MARK: - 水杉
-
-extension MsimeSession: PinyinSession {}
-
-extension MsimeHost: PinyinEngine {
-    func prepare() {
-        prepareInBackground(again: false)
-    }
-
-    func settingsChanged(_ config: Config) {
-        prepareInBackground(again: options != nil && preparedSettings != MsimeSettings(config))
-    }
-
-    var openSession: PinyinSession? { session }
-
-    func session(idle: Bool) -> PinyinSession? {
-        currentSession(idle: idle)
-    }
-
-    func stop() {}
 }

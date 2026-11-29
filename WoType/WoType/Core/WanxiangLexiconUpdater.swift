@@ -9,7 +9,7 @@
 //  流程：查每日发布包 dicts.zip 的更新时间 → 下载（下不了就改成逐个下载词表文件）→
 //  子进程解压、转换、校验（WoType --convert-lexicon，引擎的 wanxiang.rs）→ 换上、重新载入引擎。
 //  更新的词库没经过评测，所以转换时要校验（词条数、常用词），界面上要能一键退回。
-//  2026-11-12 从 76a9241 的 WanxiangLexiconUpdater.swift 取回（docs/15）；水杉的词库更新在 MsimeHost 里。
+//  2026-11-12 从 76a9241 的 WanxiangLexiconUpdater.swift 取回；水杉的词库更新在 MsimeHost 里。
 //
 
 import AppKit

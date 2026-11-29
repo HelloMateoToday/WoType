@@ -2,7 +2,7 @@
 //  WeTypeCrypto.swift
 //  WoType
 //
-//  微信输入法体验渠道用到的加密和压缩（docs/21）：secp128r1 的 ECDH、AES-256-ECB、snappy、MD5 / SHA-256。
+//  微信输入法体验渠道用到的加密和压缩：secp128r1 的 ECDH、AES-256-ECB、snappy、MD5 / SHA-256。
 //  系统库不带 secp128r1；Swift 的 UInt128 要 macOS 15，WoType 支持 14，所以 128 位运算自己写（U128）。
 //
 

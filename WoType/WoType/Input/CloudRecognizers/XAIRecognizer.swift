@@ -2,7 +2,7 @@
 //  XAIRecognizer.swift
 //  WoType
 //
-//  云端识别：xAI 的流式语音识别（docs/21）。文档：https://docs.x.ai/developers/rest-api-reference/inference/speech-to-text
+//  云端识别：xAI 的流式语音识别。文档：https://docs.x.ai/developers/rest-api-reference/inference/speech-to-text
 //
 //  wss://api.x.ai/v1/stt，请求头 Authorization: Bearer <密钥>，参数放在网址里（16 kHz 16 位 PCM、要草稿、模型、语言）。
 //  指定了语言就传 language，能写数字的语言再加 format=true（「八点」→「8 点」）；自动识别时都不传。

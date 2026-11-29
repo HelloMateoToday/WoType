@@ -2,7 +2,7 @@
 //  SpeechRecognizer.swift
 //  WoType
 //
-//  一次听写的识别器（docs/21）：VoiceController 只用这几个动作，本机（StreamingRecognizer）、
+//  一次听写的识别器：VoiceController 只用这几个动作，本机（StreamingRecognizer）、
 //  体验渠道（TrialRecognizers/）和以后的云端官方接口各自实现。
 //
 

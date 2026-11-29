@@ -2,10 +2,10 @@
 //  TranslationWindowViews.swift
 //  WoType
 //
-//  翻译窗口（TranslationWindow，docs/16）的几块，照 Easydict 的固定窗口（screenshots/3.png）：
+//  翻译窗口（TranslationWindow）的几块，照 Easydict 的固定窗口（screenshots/3.png）：
 //  原文框（EZQueryView）、语言栏（EZSelectLanguageCell）、每个翻译源的结果卡片（EZResultView + EZWordResultView
 //  的纯文字部分）、加载点（EZLoadingAnimationView）、悬停按钮（EZHoverButton）。尺寸、颜色、时长都照它的源码，
-//  对照表在 docs/16。都是翻转坐标（y 朝下）：layout(width:) 摆好里面的控件、返回自己的高度，窗口从上往下排。
+//  都是翻转坐标（y 朝下）：layout(width:) 摆好里面的控件、返回自己的高度，窗口从上往下排。
 //
 
 import AVFoundation

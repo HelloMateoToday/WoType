@@ -2,9 +2,9 @@
 //  InputController.swift
 //  WoType
 //
-//  每个输入框一个控制器：按键交给当前拼音引擎的会话（PinyinEngines.current，水杉或万象，docs/15），
+//  每个输入框一个控制器：按键交给当前拼音引擎的会话（PinyinEngines.current，水杉或万象），
 //  再按快照上屏、更新编辑区和候选窗。交互逻辑（选词、翻页、标点、联想）都在引擎里；这里管的是 IMK 这一侧：中英切换、密码框、候选窗的位置。
-//  踩过的坑见 docs/02-架构设计.md §6。
+//  踩过的坑
 //
 
 import Cocoa
@@ -190,7 +190,7 @@ class InputController: IMKInputController {
         // 数字后的标点原样输出、中英文之间补空格
         if session.wantsContext, lastMode == .idle, plain,
            isLetter || mapped.key == 0x2E || mapped.key == 0x3A || (0x30...0x39).contains(mapped.key),
-           let before = ClientGeometry.textBeforeCaret(client) {
+           let before = ClientGeometry.textBeforeCaret(client, count: session.contextLength) {
             session.setContext(before)
         }
 

@@ -2,7 +2,7 @@
 //  WoTypeTests.swift
 //  WoTypeTests
 //
-//  Swift 外壳的单元测试。拼音的交互逻辑在水杉里（docs/12）和万象方案里（librime，docs/22），
+//  Swift 外壳的单元测试。拼音的交互逻辑在水杉里和万象方案里（librime），
 //  润色规则用 cargo test 测。
 //
 
@@ -12,6 +12,8 @@ import FreeTranslate
 import Testing
 @testable import WoType
 
+// 一个接一个跑：万象和 Nova共用进程里的一份 librime，一个启动会让另一个停下，并行会互相关掉
+@Suite(.serialized)
 struct WoTypeTests {
 
     @Test func msimeHostIsLinked() {
@@ -20,9 +22,9 @@ struct WoTypeTests {
     }
 
     @MainActor @Test func wanxiangTypesPinyin() async throws {
-        // 万象（librime，docs/22）：Frameworks 里的 librime 载入得了，App 包里预编译的万象方案用得上，
+        // 万象（librime）：Frameworks 里的 librime 载入得了，App 包里预编译的万象方案用得上，
         // 按键进去、librime 的状态转成 Snapshot。不按空格、不选词：上屏会让 librime 把词学进用户目录
-        let engine = RimeEngine.shared
+        let engine = RimeEngine.wanxiang
         engine.start()
         for _ in 0..<300 where !engine.ready {
             try await Task.sleep(for: .milliseconds(100))
@@ -48,14 +50,317 @@ struct WoTypeTests {
         #expect(translated.commit == "you" && translated.mode == .idle)
     }
 
-    @MainActor @Test func wanxiangRowFitsWidth() async throws {
-        // 万象一行按候选窗宽度放、最多 9 个（不是 librime 的一页 6 个）；Page Down 翻到下一行，Page Up 翻回来。不选词
-        let engine = RimeEngine.shared
+    /// 候选窗的行为各个 librime 引擎同一套：这些测试对每个都跑一遍
+    static let librimeEngines = ["wanxiang", "nova"]
+
+    /// librime 引擎（万象、Nova）：启动并等它好了，给一个干净的会话。
+    /// Nova 的词库和模型是下载的（NovaData）：先在设置 › 拼音引擎里下载
+    @MainActor private func librimeSession(_ id: String) async throws -> PinyinSession {
+        let engine = try #require(EngineRegistry.frontend(id).engine as? RimeEngine, "\(id) 不是 librime 的引擎")
+        try #require(engine.profile.unavailable == nil, "\(engine.profile.unavailable ?? "")：先在 WoType 的设置 › 拼音引擎里下载 Nova 的词库和模型")
         engine.start()
         for _ in 0..<300 where !engine.ready {
             try await Task.sleep(for: .milliseconds(100))
         }
         let session = try #require(engine.session(idle: true))
+        _ = session.reset(commitPending: false)
+        return session
+    }
+
+    /// Nova
+    @MainActor private func novaSession() async throws -> PinyinSession {
+        try await librimeSession("nova")
+    }
+
+    @MainActor private func type(_ text: String, into session: PinyinSession) -> Snapshot? {
+        var last: Snapshot?
+        for letter in text.unicodeScalars { last = session.key(letter.value, modifiers: 0, preceding: 0) }
+        return last
+    }
+
+    @MainActor @Test func novaTypesPinyin() async throws {
+        // Nova：App 包里的 GPT-2 插件、预编译词库用得上；librime 里是双拼编码，组字区换回原始拼音。
+        // 不按空格、不选词：上屏会把词学进用户目录
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        let sentence = try #require(type("nihaoshijie", into: session))
+        #expect(sentence.handled && sentence.mode == .list)
+        #expect(sentence.candidates.first?.text == "你好世界", "首选：\(sentence.candidates.prefix(5).map(\.text))")
+        #expect(sentence.remaining == "ni hao shi jie", "组字区：\(sentence.remaining)")
+        #expect(sentence.highlightComplete, "首选盖住整串，译文能 ⏎ 上屏")
+        // 首选后面是词，不是 Nova 给 GPT-2 打分用的几条整句
+        #expect(!sentence.candidates.dropFirst().contains { $0.text.count == 4 }, "\(sentence.candidates.map(\.text))")
+        // 末尾单独的声母当简拼：首选盖住整串
+        _ = session.reset(commitPending: false)
+        let abbreviated = try #require(type("nih", into: session))
+        #expect(abbreviated.candidates.first?.text == "你好", "首选：\(abbreviated.candidates.prefix(5).map(\.text))")
+        #expect(abbreviated.remaining == "ni h", "组字区：\(abbreviated.remaining)")
+        // 打到一半切英文：原始字母上屏，不是双拼编码
+        _ = session.reset(commitPending: false)
+        _ = type("nihao", into: session)
+        #expect(session.commitRaw()?.commit == "nihao")
+    }
+
+    @MainActor @Test func novaKeepsWordGPT2Replaced() async throws {
+        // GPT-2 按上文换了首选的字（你明天 + hui：会 → 回、， + gao：搞 → 高）时，原来的字留在第二位、不重复。
+        // 上游直接改写第一个候选，只打一个词时这个词从整个候选列表里消失，换上的字还出现两次。不选词
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        for (context, pinyin, word) in [("你明天", "hui", "会"), ("，", "gao", "搞")] {
+            _ = session.reset(commitPending: false)
+            session.setContext(context)
+            let typed = try #require(type(pinyin, into: session))
+            let texts = typed.candidates.map(\.text)
+            #expect(texts.prefix(2).contains(word), "\(context) + \(pinyin)：\(texts.prefix(5))")
+            #expect(Set(texts).count == texts.count, "没有重复：\(texts.prefix(5))")
+        }
+    }
+
+    @MainActor @Test func novaPicksPartThenTypes() async throws {
+        // 选了前面的词再接着打：后面的字母照样按全拼转（上游 Nova 这时把字母当双拼）。不上屏
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        let typed = try #require(type("woxianzai", into: session))
+        let index = try #require(typed.candidates.firstIndex { $0.text == "我先" }, "\(typed.candidates.map(\.text))")
+        let picked = try #require(session.select(index))
+        #expect(picked.selected == "我先" && picked.remaining == "zai", "\(picked.selected)|\(picked.remaining)")
+        let more = try #require(type("qu", into: session))
+        #expect(more.selected == "我先" && more.remaining == "zai qu", "\(more.selected)|\(more.remaining)")
+        #expect(more.candidates.first?.text.count == 2, "\(more.candidates.prefix(5).map(\.text))")
+        // 退格退回到选词前的那段
+        _ = session.key(UInt32(WOTYPE_KEY_BACKSPACE), modifiers: 0, preceding: 0)
+        let back = try #require(session.key(UInt32(WOTYPE_KEY_BACKSPACE), modifiers: 0, preceding: 0))
+        #expect(back.selected == "我先" && back.remaining == "zai", "\(back.selected)|\(back.remaining)")
+    }
+
+    @Test func novaLexiconConvertsWanxiang() throws {
+        // 万象 zrm-fuzhu 词表转成 Nova 的编码，和 engine/nova/tools/wx2nova.py 一样
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("nova-lexicon-\(UUID().uuidString)", isDirectory: true)
+        let dicts = root.appendingPathComponent("dicts", isDirectory: true)
+        try fm.createDirectory(at: dicts, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let header = "# Rime dictionary\n---\nname: x\n...\n"
+        let rows = [
+            "绿\tlǜ;xs\t500",            // ü 写成 v：lv → 自然码 lv
+            "腌\tā;od,oy\t666",           // 两个辅助码：展开成两条
+            "嗯\tǹ;kx\t10",               // 没有韵母的 n：当 en
+            "坏\tx;yy\t3",                // 转不了：跳过
+            "怪\tguài;xx\t6N",            // 词频写成 6N：原样写，简拼表按 6 算
+            "零\tlíng;yu\t0",             // 词频 0：不进简拼表
+            "邯郸\thán;ab dān;cd\t2697",   // 两个字：hand（最后一个字只打声母）对得上，是英文 hand 的对手
+            "# 注释\t忽略\t1",
+        ]
+        try (header + rows.joined(separator: "\n") + "\n").write(to: dicts.appendingPathComponent("zi.pro.dict.yaml"),
+                                                                 atomically: true, encoding: .utf8)
+        for table in NovaLexicon.tables.dropFirst() {
+            try header.write(to: dicts.appendingPathComponent("\(table).dict.yaml"), atomically: true, encoding: .utf8)
+        }
+        // 英文词库：一样的词频时首字母大写的在前、全大写的在后；编码不全是字母的（'tis）不收
+        let english = ["English\tenglish\t17700", "english\tenglish\t17700", "hand\thand\t26899",
+                       "OK\tok\t2184", "ok\tok\t2184", "'tis\t'tis\t37"]
+        try (header + english.joined(separator: "\n") + "\n").write(to: dicts.appendingPathComponent("en.dict.yaml"),
+                                                                    atomically: true, encoding: .utf8)
+        let counts = try NovaLexicon.convert(dicts: dicts, into: root)
+        #expect(counts.entries == 7 && counts.skipped == 1 && counts.abbreviations == 5)
+        let main = try String(contentsOf: root.appendingPathComponent("nova_wx.dict.yaml"), encoding: .utf8)
+        let body = main.components(separatedBy: "...\n").last ?? ""
+        #expect(body == "绿\tlv;xs\t500\n腌\taa;od\t666\n腌\taa;oy\t666\n嗯\ten;kx\t10\n怪\tgy;xx\t6N\n零\tly;yu\t0\n"
+                    + "邯郸\thj;ab dj;cd\t2697\n", "\(body)")
+        let jp = try String(contentsOf: root.appendingPathComponent("nova_wx_jp.dict.yaml"), encoding: .utf8)
+        #expect(jp.components(separatedBy: "...\n").last == "绿\tlv~\t500\n腌\taa~\t666\n嗯\ten~\t10\n怪\tgy~\t6\n邯郸\thj~ dj~\t2697\n")
+        let table = try String(contentsOf: root.appendingPathComponent("nova_english.txt"), encoding: .utf8)
+        #expect(table.split(separator: "\n").dropFirst().map(String.init)
+                    == ["english\tEnglish,english\t17700\t\t0", "hand\thand\t26899\t邯郸\t2697", "ok\tok,OK\t2184\t\t0"], "\(table)")
+    }
+
+    @Test func novaReadsGitHubRelease() throws {
+        // 模型、词库的新版从 GitHub 的发布信息里读（NovaData）：版本号、日期、要下的文件
+        let json = #"""
+            {"tag_name": "v18.2.1", "published_at": "2026-11-23T23:38:57Z", "assets": [
+              {"name": "rime-wanxiang-base.zip", "size": 1, "browser_download_url": "https://example.com/base.zip"},
+              {"name": "rime-wanxiang-zrm-fuzhu.zip", "size": 31505930, "browser_download_url": "https://example.com/zrm.zip"}]}
+            """#
+        let release = try #require(NovaData.parseRelease(Data(json.utf8), part: .lexicon))
+        #expect(release.version == "v18.2.1" && release.bytes == 31505930)
+        #expect(release.files == ["rime-wanxiang-zrm-fuzhu.zip": URL(string: "https://example.com/zrm.zip")!])
+        // 模型要三个文件，缺一个就不认
+        #expect(NovaData.parseRelease(Data(json.utf8), part: .model) == nil)
+    }
+
+    @MainActor @Test func novaEnglishLikeWeChat() async throws {
+        // 英文候选照微信输入法排；回车上屏打的字母。不选词
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        func row(_ text: String) -> [String] {
+            _ = session.reset(commitPending: false)
+            return type(text, into: session)?.candidates.map(\.text) ?? []
+        }
+        #expect(row("nova").first == "nova", "拼音解不通 → 英文第 1：\(row("nova"))")
+        #expect(Array(row("english").prefix(2)) == ["English", "english"], "\(row("english"))")
+        #expect(row("hand").firstIndex(of: "hand") == 1, "中文词差不多常用 → 英文第 2：\(row("hand"))")
+        #expect(row("women").firstIndex(of: "women") == 5, "中文词常用得多 → 英文第 6：\(row("women"))")
+        #expect(!row("long").contains("long"), "一个音节 → 第一行没有英文：\(row("long"))")
+        #expect(!row("wom").contains("women"), "打拼音打到一半不补全：\(row("wom"))")
+        #expect(row("engli").firstIndex(of: "English") == 2, "5 个字母以上补全，第 3：\(row("engli"))")
+        _ = session.reset(commitPending: false)
+        _ = type("nova", into: session)
+        let enter = try #require(session.key(UInt32(WOTYPE_KEY_RETURN), modifiers: 0, preceding: 0))
+        #expect(enter.commit == "nova" && enter.mode == .idle, "回车上屏打的字母，不是双拼编码：\(enter.commit)")
+    }
+
+    @MainActor @Test func novaArrowsMoveHighlight() async throws {
+        // 横排时 → ← 移高亮（照微信），⇧⌫ 删词前要先把高亮移到那个词上。不选词
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        let typed = try #require(type("tijiao", into: session))
+        #expect(typed.cursor == 0)
+        let right = try #require(session.key(UInt32(WOTYPE_KEY_RIGHT), modifiers: 0, preceding: 0))
+        #expect(right.handled && right.cursor == 1, "→ 后高亮：\(right.cursor)，候选 \(right.candidates.prefix(4).map(\.text))")
+        let again = try #require(session.key(UInt32(WOTYPE_KEY_RIGHT), modifiers: 0, preceding: 0))
+        #expect(again.cursor == 2, "再按 → 后高亮：\(again.cursor)")
+        let left = try #require(session.key(UInt32(WOTYPE_KEY_LEFT), modifiers: 0, preceding: 0))
+        #expect(left.cursor == 1, "← 后高亮：\(left.cursor)")
+    }
+
+    @MainActor @Test func novaCaretWalksPinyin() async throws {
+        // 高亮在首选时 ← → 在拼音里按音节移光标（照微信）。← 到头再多按也停在开头；→ 一步一个音节，到末尾就回到「没有光标」，
+        // 再按 → 才是移高亮，中间不多要一下。不选词
+        let session = try await novaSession()
+        defer { _ = session.reset(commitPending: false) }
+        let typed = try #require(type("nihaoshijie", into: session))
+        #expect(typed.remaining == "ni hao shi jie" && typed.caret == nil)
+        func press(_ key: UInt32) -> Snapshot? { session.key(key, modifiers: 0, preceding: 0) }
+        func caret(_ s: Snapshot?) -> String {
+            guard let s else { return "无" }
+            return s.caret.map { String($0) } ?? "末尾"
+        }
+        var carets: [String] = []
+        for _ in 0..<6 { carets.append(caret(press(UInt32(WOTYPE_KEY_LEFT)))) }
+        for _ in 0..<5 {
+            let s = press(UInt32(WOTYPE_KEY_RIGHT))
+            let highlight = s?.cursor ?? -1
+            carets.append(caret(s) + "/高亮" + String(highlight))
+        }
+        // 「ni hao shi jie」：音节之间的位置是 0、2、6、10，末尾是 14（没有光标）
+        #expect(carets == ["10", "6", "2", "0", "0", "0", "2/高亮0", "6/高亮0", "10/高亮0", "末尾/高亮0", "末尾/高亮1"], "\(carets)")
+    }
+
+    @Test func novaModelVersionsAreGuarded() throws {
+        // 模型版本保护：只挑这一版插件能用的（v1、v1.x），草稿、预发布不算；更新的大版本只提示
+        func release(_ tag: String, _ date: String, prerelease: Bool = false) -> String {
+            let assets = ["gpt2.gguf", "SHA256SUMS", "charmap.tsv"].map {
+                #"{"name": "\#($0)", "size": 1, "browser_download_url": "https://example.com/\#(tag)/\#($0)"}"#
+            }.joined(separator: ",")
+            return #"{"tag_name": "\#(tag)", "published_at": "\#(date)T00:00:00Z", "draft": false, "prerelease": \#(prerelease), "assets": [\#(assets)]}"#
+        }
+        let list = "[" + [release("v2", "2027-03-01"), release("v1.2-beta", "2027-02-01", prerelease: true),
+                          release("v1.1", "2027-01-01"), release("v1", "2026-11-20")].joined(separator: ",") + "]"
+        let parsed = try #require(NovaData.parseModelReleases(Data(list.utf8)))
+        #expect(parsed.release?.version == "v1.1" && parsed.unsupported == "v2")
+        let onlyNew = try #require(NovaData.parseModelReleases(Data(("[" + release("v2", "2027-03-01") + "]").utf8)))
+        #expect(onlyNew.release == nil && onlyNew.unsupported == "v2")
+        #expect(NovaData.supportedModel("v1") && NovaData.supportedModel("v1.3") && !NovaData.supportedModel("v10"))
+    }
+
+    @Test func novaModelFileIsChecked() throws {
+        // 换上新模型之前查 GGUF 文件头：插件要的元数据、每一层的权重都在，文件没被截断（NovaModelFile）
+        func gguf(architecture: String = "gpt2", drop: String? = nil, truncate: Bool = false) throws -> URL {
+            var data = Data("GGUF".utf8)
+            func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+            func u64(_ v: UInt64) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+            func str(_ s: String) { u64(UInt64(s.utf8.count)); data.append(contentsOf: s.utf8) }
+            let names = (NovaModelFile.requiredTensors + NovaModelFile.layerTensors.map { "blk.0.\($0)" }).filter { $0 != drop }
+            u32(3); u64(UInt64(names.count)); u64(6)
+            str("general.architecture"); u32(8); str(architecture)
+            for key in ["gpt2.block_count", "gpt2.embedding_length", "gpt2.attention.head_count"] {
+                str(key); u32(4); u32(key == "gpt2.block_count" ? 1 : 8)
+            }
+            str("tokenizer.ggml.tokens"); u32(9); u32(8); u64(2); str("a"); str("b")
+            str("general.alignment"); u32(4); u32(32)
+            for (i, name) in names.enumerated() { str(name); u32(1); u64(4); u32(0); u64(UInt64(i * 32)) }
+            while data.count % 32 != 0 { data.append(0) }
+            data.append(Data(count: truncate ? 16 : names.count * 32))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("nova-\(UUID().uuidString).gguf")
+            try data.write(to: url)
+            return url
+        }
+        let files = try [gguf(), gguf(drop: "blk.0.ffn_up.weight"), gguf(architecture: "llama"), gguf(truncate: true)]
+        defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        #expect(NovaModelFile.problem(files[0]) == nil)
+        #expect(NovaModelFile.problem(files[1]) == "缺少 blk.0.ffn_up.weight")
+        #expect(NovaModelFile.problem(files[2]) == "模型结构是 llama，不是 GPT-2")
+        #expect(NovaModelFile.problem(files[3]) == "文件不完整")
+        // 装着的真模型（nova-model v1）能用
+        let installed = NovaData.modelDirectory.appendingPathComponent("gpt2.gguf")
+        if FileManager.default.fileExists(atPath: installed.path) {
+            #expect(NovaModelFile.problem(installed) == nil)
+        }
+    }
+
+    @MainActor @Test func novaCustomFollowsSettings() throws {
+        // Nova 的模糊音、纠错写进 nova.custom.yaml：开着的模糊音组排在 base 前面。只生成内容，不写文件
+        var config = Config()
+        config.engines["nova"] = EngineSettings(fuzzyRules: ["z=zh", "an=ang"], typoCorrection: false)
+        let custom = RimeCustom(config, profile: NovaProfile(), words: [], quickPhrases: [])
+        let main = try #require(custom.files["nova.custom.yaml"] ?? nil)
+        #expect(main.contains("""
+                  speller/algebra:
+                    __patch:
+                      - nova_algebra:/fuzzy_z_zh
+                      - nova_algebra:/fuzzy_an_ang
+                      - nova_algebra:/base
+                """), "\(main)")
+        #expect(main.contains("nova_quanpin/correction: false"))
+        // 万象的设置变了不影响 Nova 的补丁（不白白重新部署）
+        var other = config
+        other.engines["wanxiang"] = EngineSettings(fuzzyRules: ["n=l"], typoCorrection: true)
+        #expect(RimeCustom(other, profile: NovaProfile(), words: [], quickPhrases: []) == custom)
+    }
+
+    @MainActor @Test func novaSwitchesToShuangpin() async throws {
+        // 双拼是会话上的开关（RimeSession.apply），不用重新部署。只改这个会话，不动设置
+        let session = try await novaSession()
+        let rime = try #require(session as? RimeSession)
+        defer {
+            _ = session.reset(commitPending: false)
+            rime.apply(Settings.shared.config)
+        }
+        var config = Settings.shared.config
+        config.shuangpin = true
+        config.shuangpinProfile = "ziranma"
+        rime.apply(config)
+        let typed = try #require(type("nihkuiji", into: session))
+        #expect(typed.candidates.first?.text == "你好实际", "\(typed.candidates.prefix(5).map(\.text))")
+        // Nova 没有首道：当全拼
+        config.shuangpinProfile = "shoudao"
+        rime.apply(config)
+        _ = session.reset(commitPending: false)
+        #expect(type("nihao", into: session)?.candidates.first?.text == "你好")
+    }
+
+    @MainActor @Test func novaAndWanxiangTakeTurns() async throws {
+        // 万象和 Nova 共用一份 librime：一个启动，另一个停下；切回来照常能打
+        let wanxiang = RimeEngine.wanxiang
+        wanxiang.start()
+        for _ in 0..<300 where !wanxiang.ready { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(wanxiang.ready)
+        let nova = try await novaSession()
+        #expect(!wanxiang.ready && RimeEngine.nova.ready)
+        #expect(type("nihao", into: nova)?.candidates.first?.text == "你好")
+        _ = nova.reset(commitPending: false)
+        wanxiang.start()
+        for _ in 0..<300 where !wanxiang.ready { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(wanxiang.ready && !RimeEngine.nova.ready)
+        let session = try #require(wanxiang.session(idle: true))
+        _ = session.reset(commitPending: false)
+        defer { _ = session.reset(commitPending: false) }
+        #expect(type("nihao", into: session)?.candidates.first?.text == "你好")
+    }
+
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeRowFitsWidth(_ id: String) async throws {
+        // 万象一行按候选窗宽度放、最多 9 个（不是 librime 的一页 6 个）；Page Down 翻到下一行，Page Up 翻回来。不选词
+        let session = try await librimeSession(id)
         _ = session.reset(commitPending: false)
         defer { _ = session.reset(commitPending: false) }
         var snapshot: Snapshot?
@@ -72,7 +377,7 @@ struct WoTypeTests {
         #expect(back.first == 0 && back.candidates.map(\.text) == first.candidates.map(\.text))
     }
 
-    /// - = + 照微信输入法（2026-11-15 实测，docs/22）：没打开过网格时 - 和 + 进原样输入，= 展开并跳到第二行，
+    /// - = + 照微信输入法（2026-11-15 实测）：没打开过网格时 - 和 + 进原样输入，= 展开并跳到第二行，
     /// 网格里 = - 上下移、第一行按 - 收起，打开过网格以后收起时按 - 没反应。两个引擎同一套。原样上屏不学词
     @MainActor private func checkMinusEqualLikeWeChat(_ session: PinyinSession) throws {
         func type(_ text: String) -> Snapshot? {
@@ -148,13 +453,8 @@ struct WoTypeTests {
         #expect(!minus.remaining.hasSuffix("-") && minus.numbered)
     }
 
-    @MainActor @Test func wanxiangRightArrowExpands() async throws {
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try checkRightArrowExpands(try #require(engine.session(idle: true)))
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeRightArrowExpands(_ id: String) async throws {
+        try checkRightArrowExpands(try await librimeSession(id))
     }
 
     @MainActor @Test func msimeRightArrowExpands() async throws {
@@ -166,13 +466,8 @@ struct WoTypeTests {
         try checkRightArrowExpands(try #require(host.currentSession(idle: true)))
     }
 
-    @MainActor @Test func wanxiangMinusEqualLikeWeChat() async throws {
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try checkMinusEqualLikeWeChat(try #require(engine.session(idle: true)))
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeMinusEqualLikeWeChat(_ id: String) async throws {
+        try checkMinusEqualLikeWeChat(try await librimeSession(id))
     }
 
     @MainActor @Test func msimeMinusEqualLikeWeChat() async throws {
@@ -184,14 +479,9 @@ struct WoTypeTests {
         try checkMinusEqualLikeWeChat(try #require(host.currentSession(idle: true)))
     }
 
-    @MainActor @Test func wanxiangArrowsMoveCandidates() async throws {
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeArrowsMoveCandidates(_ id: String) async throws {
         // 横排时 → 选下一个候选（光标在拼音末尾），← 回来；在首选上按 ← 移拼音里的光标。不选词
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let session = try #require(engine.session(idle: true))
+        let session = try await librimeSession(id)
         _ = session.reset(commitPending: false)
         defer { _ = session.reset(commitPending: false) }
         for letter in "women".unicodeScalars { _ = session.key(letter.value, modifiers: 0, preceding: 0) }
@@ -207,14 +497,9 @@ struct WoTypeTests {
         #expect(back.cursor == 0 && back.caret == nil)
     }
 
-    @MainActor @Test func wanxiangGridExpands() async throws {
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeGridExpands(_ id: String) async throws {
         // 万象（librime）的展开候选：候选窗出 ∨，展开后一屏几行、比一页多，↓ 换行、第一行按 ↑ 收起。不选词
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let session = try #require(engine.session(idle: true))
+        let session = try await librimeSession(id)
         _ = session.reset(commitPending: false)
         defer { _ = session.reset(commitPending: false) }
         var snapshot: Snapshot?
@@ -239,9 +524,9 @@ struct WoTypeTests {
 
     @MainActor @Test func rimeCustomPhrases() throws {
         // 自定义词（全拼、简拼）和快捷短语写成万象的自定义短语；${cursor} 记下光标位置，反斜杠、换行转义
-        let custom = RimeCustom(Config(), words: [CustomWord(word: "张叁丰", pinyin: "zhang san feng"), CustomWord(word: "叁", pinyin: "san")],
+        let custom = RimeCustom(Config(), profile: WanxiangProfile(), words: [CustomWord(word: "张叁丰", pinyin: "zhang san feng"), CustomWord(word: "叁", pinyin: "san")],
                                 quickPhrases: [QuickPhrase(code: "dz", text: "地址：${cursor}号"), QuickPhrase(code: "hh", text: "a\\b\nc")])
-        let dict = try #require(custom.files()["custom_phrase.dict.yaml"] ?? nil)
+        let dict = try #require(custom.files["custom_phrase.dict.yaml"] ?? nil)
         #expect(dict.contains("张叁丰\tzhangsanfeng\t100\n") && dict.contains("张叁丰\tzsf\t100\n"))
         #expect(dict.contains("叁\tsan\t100\n") && !dict.contains("叁\ts\t"), "一个字的不加简拼")
         #expect(dict.contains("地址：号\tdz\t100\n") && custom.cursors["地址：号"] == 1)
@@ -250,15 +535,10 @@ struct WoTypeTests {
         #expect(RimeCustom.expandCursor("没有标记") == ("没有标记", nil))
     }
 
-    @MainActor @Test func wanxiangPunctuationAndSpacing() async throws {
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimePunctuationAndSpacing(_ id: String) async throws {
         // 符号补全（照微信输入法：一对都上屏、光标退回中间）、数字后的 . 原样、数字后的 , 不挂进组字区、
         // 汉字和英文数字之间补空格。不上屏拼音，不往用户目录学词；改的设置测完改回去
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let session = try #require(engine.session(idle: true))
+        let session = try await librimeSession(id)
         let saved = Settings.shared.config
         Settings.shared.update { $0.autoPair = true; $0.asciiPunctAfterDigit = true; $0.spaceCJKLatin = true }
         defer {
@@ -292,12 +572,9 @@ struct WoTypeTests {
         #expect(session.spacedCommit("你好", preceding: 0x4E2D, application: "") == "你好")
     }
 
-    @MainActor @Test func wanxiangLoneLetterDigits() async throws {
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeLoneLetterDigits(_ id: String) async throws {
         // 只打了一个 v、i、u 时：候选不画序号，数字原样接在后面（v5.0，照微信输入法）；普通拼音后的数字照旧选词
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready { try await Task.sleep(for: .milliseconds(100)) }
-        let session = try #require(engine.session(idle: true))
+        let session = try await librimeSession(id)
         _ = session.reset(commitPending: false)
         defer { _ = session.reset(commitPending: false) }
         let v = try #require(session.key(0x76, modifiers: 0, preceding: 0))
@@ -380,15 +657,10 @@ struct WoTypeTests {
         try checkDotAtRawInput(try #require(host.currentSession(idle: true)))
     }
 
-    @MainActor @Test func wanxiangKeysLikeMsime() async throws {
+    @MainActor @Test(arguments: WoTypeTests.librimeEngines) func librimeKeysLikeMsime(_ id: String) async throws {
         // 照水杉：Tab 先上屏打了一半的再交给应用；带 ⌃ ⌥ ⌘ 的键交给应用；大写锁定时大写字母交给应用；
         // 照旧万象：打拼音途中按 . @ 进原样输入；数字后的 / 原样。原样上屏不学词
-        let engine = RimeEngine.shared
-        engine.start()
-        for _ in 0..<300 where !engine.ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let session = try #require(engine.session(idle: true))
+        let session = try await librimeSession(id)
         _ = session.reset(commitPending: false)
         defer { _ = session.reset(commitPending: false) }
         func type(_ text: String) -> Snapshot? {
@@ -416,7 +688,7 @@ struct WoTypeTests {
     @MainActor @Test func wanxiangSlashCommands() async throws {
         // /sj：组字区后面有万象的提示（〔未时…〕），→ 照样移到下一个候选；电报符号（㍘ 是「0点」压成一个字）不显示。
         // / 只有一个候选：↓ 不展开（展开成网格候选窗会大一点，看起来抖一下）
-        let engine = RimeEngine.shared
+        let engine = RimeEngine.wanxiang
         engine.start()
         for _ in 0..<300 where !engine.ready { try await Task.sleep(for: .milliseconds(100)) }
         let session = try #require(engine.session(idle: true))
@@ -451,10 +723,10 @@ struct WoTypeTests {
     @MainActor @Test func rimeCustomFollowsSettings() throws {
         // 设置写成万象的补丁：模糊音在前、双拼方案、纠错；退格限制一直关；双拼时英文、混合编码、反查也跟着换
         var config = Config()
-        config.wanxiangFuzzyRules = ["z=zh", "en=eng"]
+        config.engines["wanxiang"] = EngineSettings(fuzzyRules: ["z=zh", "en=eng"], typoCorrection: false)
         config.shuangpin = true
         config.shuangpinProfile = "xiaohe"
-        let files = RimeCustom(config, words: [], quickPhrases: []).files()
+        let files = RimeCustom(config, profile: WanxiangProfile(), words: [], quickPhrases: []).files
         let main = try #require(files["wanxiang.custom.yaml"] ?? nil)
         #expect(main.contains("""
                       - wanxiang_algebra:/模糊音_z_zh
@@ -470,7 +742,7 @@ struct WoTypeTests {
         #expect((files["wanxiang_english.custom.yaml"] ?? nil)?.contains("english/小鹤双拼") == true)
         // 全拼：只有主方案的补丁，别的文件（WoType 以前写过的）要删
         config.shuangpin = false
-        let quanpin = RimeCustom(config, words: [], quickPhrases: []).files()
+        let quanpin = RimeCustom(config, profile: WanxiangProfile(), words: [], quickPhrases: []).files
         #expect((quanpin["wanxiang.custom.yaml"] ?? nil)?.contains("base/全拼") == true)
         #expect(quanpin.keys.contains("wanxiang_english.custom.yaml") && quanpin["wanxiang_english.custom.yaml"]! == nil)
     }
@@ -487,22 +759,52 @@ struct WoTypeTests {
         #expect(RimeSession.mask(UInt32(WOTYPE_MOD_COMMAND)) == 1 << 26)
     }
 
-    @Test func fuzzyRulesAreKeptPerEngine() throws {
-        // 水杉只留它支持的 11 条
-        let old = #"{"fuzzyRules": ["z=zh", "g=k", "hui=fei", "an=ang"]}"#
-        let config = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
-        #expect(config.pinyinEngine == "msime")
-        #expect(config.fuzzyRules == ["z=zh", "an=ang"] && config.wanxiangFuzzyRules.isEmpty)
-        // 两个引擎各读各的；万象方案没有的（un=ong）去掉
-        let split = #"{"fuzzyRules": ["c=ch"], "wanxiangFuzzyRules": ["r=y", "un=ong", "nonsense"], "pinyinEngine": "wanxiang"}"#
-        let both = try JSONDecoder().decode(Config.self, from: Data(split.utf8))
-        #expect(both.fuzzyRules == ["c=ch"] && both.wanxiangFuzzyRules == ["r=y"])
-        #expect(both[keyPath: Config.fuzzyRulesKey(for: both.pinyinEngine)] == ["r=y"])
-        #expect(FuzzyRule.wanxiangAll.count == 10 && FuzzyRule.all.count == 11)
-        // 万象的每一条都对得上万象方案里的一组
-        #expect(FuzzyRule.wanxiangAll.allSatisfy { RimeCustom.fuzzyNames[$0.id] != nil })
-        // 水杉默认小模型
-        #expect(config.msimeModel == "small")
+    @Test func engineSettingsAreKeptPerEngine() throws {
+        // 每个引擎一份设置（Config.engines）：模糊音只留这个引擎支持的；去掉了的引擎丢掉；少了的项用默认值
+        let json = #"""
+            {"pinyinEngine": "wanxiang", "engines": {
+              "msime": {"fuzzyRules": ["z=zh", "g=k", "hui=fei", "an=ang"]},
+              "wanxiang": {"fuzzyRules": ["r=y", "un=ong", "nonsense"], "typoCorrection": true},
+              "gone": {"fuzzyRules": ["z=zh"]}}}
+            """#
+        let config = try JSONDecoder().decode(Config.self, from: Data(json.utf8))
+        #expect(config.engineSettings("msime").fuzzyRules == ["z=zh", "an=ang"], "水杉没有 g=k")
+        #expect(config.engineSettings("msime").typoCorrection, "少了的项用默认值")
+        #expect(config.engineSettings("wanxiang").fuzzyRules == ["r=y"], "万象方案没有 un=ong")
+        #expect(config.currentEngine.fuzzyRules == ["r=y"] && config.currentEngine.typoCorrection)
+        #expect(config.engines["gone"] == nil)
+        // 没存过的引擎用它声明里的默认值（万象纠错默认关，Nova、水杉默认开）
+        #expect(!Config().engineSettings("wanxiang").typoCorrection && Config().engineSettings("nova").typoCorrection)
+        // 不认识的引擎换回默认的（水杉）
+        let gone = try JSONDecoder().decode(Config.self, from: Data(#"{"pinyinEngine": "gone"}"#.utf8))
+        #expect(gone.pinyinEngine == EngineCatalog.defaultID && gone.pinyinEngine == "msime")
+        // 各引擎的规则条数，每一条都对得上引擎里的名字
+        #expect(EngineCatalog.msime.fuzzyRuleIDs.count == 11 && EngineCatalog.wanxiang.fuzzyRuleIDs.count == 10
+                    && EngineCatalog.nova.fuzzyRuleIDs.count == 13)
+        #expect(EngineCatalog.wanxiang.fuzzyRuleIDs.allSatisfy { WanxiangProfile.fuzzyNames[$0] != nil })
+        #expect(EngineCatalog.nova.fuzzyRuleIDs.allSatisfy { NovaProfile.fuzzyNames[$0] != nil })
+        // 写回去
+        let back = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config))
+        #expect(back.engines == config.engines)
+        #expect(config.msimeModel == "small", "水杉默认小模型")
+    }
+
+    @MainActor @Test func everyEngineIsRegistered() {
+        // 每个声明了的引擎都有界面部分，顺序一样；当前引擎找得到
+        #expect(EngineRegistry.frontends.map(\.info.id) == EngineCatalog.all.map(\.id))
+        #expect(Set(EngineCatalog.all.map(\.id)).count == EngineCatalog.all.count, "id 不重复")
+        #expect(EngineCatalog.known(EngineCatalog.defaultID) && EngineCatalog.info(EngineCatalog.defaultID).bundled,
+                "默认引擎要随 App 带，装好就能用")
+        for engine in EngineRegistry.frontends {
+            #expect(!engine.info.shuangpinProfiles.isEmpty && !engine.info.fuzzyGroups.isEmpty, "\(engine.info.id)")
+        }
+        // 打包了哪几个照 App 包里的 engines.list；顺序照声明，注释不算，列表空了或者没有时全部
+        #expect(EngineCatalog.packaged("msime\n# wanxiang\nnova  # 要下载\n").map(\.id) == ["nova", "msime"])
+        #expect(EngineCatalog.packaged("").map(\.id) == EngineCatalog.declared.map(\.id))
+        #expect(EngineCatalog.packaged(nil).map(\.id) == EngineCatalog.declared.map(\.id))
+        let list = try? String(contentsOf: Paths.bundledData.appendingPathComponent("engines.list"), encoding: .utf8)
+        #expect(list != nil, "copy-data.sh 写了 Data/engines.list")
+        #expect(EngineCatalog.all.map(\.id) == EngineCatalog.packaged(list).map(\.id))
     }
 
     @MainActor @Test func settingsSectionsAreTidy() {
@@ -555,7 +857,7 @@ struct WoTypeTests {
         let json = #"{"horizontal": false, "pageSize": 20, "urlPunct": true, "voiceKey": "nonsense"}"#
         let config = try JSONDecoder().decode(Config.self, from: Data(json.utf8))
         #expect(config.voiceKey == .rightCommand, "语音键默认右 ⌘（cec7988 起）")
-        #expect(config.typoCorrection && config.emojiSuggest && config.fuzzyRules.isEmpty)
+        #expect(config.currentEngine.typoCorrection && config.emojiSuggest && config.currentEngine.fuzzyRules.isEmpty)
         #expect(config.showPinyinInPanel, "老配置里没有这一项：默认在候选窗显示拼音")
         #expect(config.asciiPunctAfterDigit, "老配置里没有这一项：默认数字后的句号用英文")
         #expect(config.slashDunhao, "/ 输入顿号默认开")
@@ -586,23 +888,10 @@ struct WoTypeTests {
         ])
     }
 
-    @Test func oldFuzzySwitchBecomesDefaultRules() throws {
-        let on = try JSONDecoder().decode(Config.self, from: Data(#"{"fuzzy": true}"#.utf8))
-        #expect(on.fuzzyRules == FuzzyRule.defaults)
-        let off = try JSONDecoder().decode(Config.self, from: Data(#"{"fuzzy": false}"#.utf8))
-        #expect(off.fuzzyRules.isEmpty)
-        // 新格式优先；不认识的规则丢掉
-        let rules = try JSONDecoder().decode(Config.self, from: Data(#"{"fuzzy": true, "fuzzyRules": ["n=l", "x=y"]}"#.utf8))
-        #expect(rules.fuzzyRules == ["n=l"])
-        // 写回去只有新格式
-        let json = String(decoding: try JSONEncoder().encode(rules), as: UTF8.self)
-        #expect(json.contains("fuzzyRules") && !json.contains("\"fuzzy\""))
-    }
-
     @Test func autoUpdateIsOffByDefault() throws {
-        #expect(!Config().autoUpdateLexicon, "自动更新词库默认关")
-        let on = try JSONDecoder().decode(Config.self, from: Data(#"{"autoUpdateLexicon": true}"#.utf8))
-        #expect(on.autoUpdateLexicon)
+        #expect(EngineCatalog.all.allSatisfy { !Config().engineSettings($0.id).autoUpdateLexicon }, "自动更新词库默认关")
+        let on = try JSONDecoder().decode(Config.self, from: Data(#"{"engines": {"msime": {"autoUpdateLexicon": true}}}"#.utf8))
+        #expect(on.engineSettings("msime").autoUpdateLexicon)
     }
 
     @Test func singleShiftSurvivesStaleModifiers() {
@@ -624,8 +913,9 @@ struct WoTypeTests {
 
     @Test func everyFuzzyRuleIsKnownToMsime() {
         // 设置面板里的每条规则都要能换成水杉的名字（MsimeHost 写进水杉的偏好）
-        #expect(FuzzyRule.all.allSatisfy { MsimeSettings.fuzzyRuleNames[$0.id] != nil })
-        #expect(FuzzyRule.all.count == MsimeSettings.fuzzyRuleNames.count)
+        let rules = EngineCatalog.msime.fuzzyRuleIDs
+        #expect(rules.allSatisfy { MsimeSettings.fuzzyRuleNames[$0] != nil })
+        #expect(rules.count == MsimeSettings.fuzzyRuleNames.count)
     }
 
     @MainActor @Test func candidatesWithoutGlyphsAreDetected() {
@@ -682,7 +972,7 @@ struct WoTypeTests {
         #expect(Bar(source: "我很赞同", complete: true, state: .failed("超时")).committable == nil)
     }
 
-    /// 划词翻译的智能方向（docs/16）：原文已经是目标语言就翻成简体中文，目标是简体中文时翻成英语。
+    /// 划词翻译的智能方向：原文已经是目标语言就翻成简体中文，目标是简体中文时翻成英语。
     @MainActor @Test func selectionTranslationDirection() {
         typealias T = SelectionTranslator
         #expect(T.detect("今天天气不错，我们出去走走吧。")?.code == "zh-Hans")

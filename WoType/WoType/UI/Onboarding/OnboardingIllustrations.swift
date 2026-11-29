@@ -2,7 +2,7 @@
 //  OnboardingIllustrations.swift
 //  WoType
 //
-//  新手引导左边的插图（docs/18），照 Arion 的 showcase / keyfigure 的做法——用户看到的就是真的界面：
+//  新手引导左边的插图，照 Arion 的 showcase / keyfigure 的做法——用户看到的就是真的界面：
 //  候选窗用 CandidateView 画（跟着皮肤，横排，按比例缩小放进左栏），听写浮条用 CapsuleView 画，按键画成键帽（KeyCap）。
 //  演示按固定的剧本循环；用户在试用区里按下语音键，键帽跟着往下沉。
 //  系统开了「减弱动态效果」时不循环，停在最后一帧。
@@ -411,8 +411,9 @@ final class EngineDemo: NSView, OnboardingDemo {
     }
 
     private func set(_ engine: String, animated: Bool) {
-        let wanxiang = engine == "wanxiang"
-        let title = wanxiang ? "万象" : "水杉"
+        // 照引擎的声明画
+        let frontend = EngineRegistry.frontend(engine)
+        let title = frontend.info.name
         guard name.stringValue != title else { return }
         if animated, let layer {
             let fade = CATransition()
@@ -422,11 +423,10 @@ final class EngineDemo: NSView, OnboardingDemo {
             art.layer?.add(OnboardingMotion.spring("transform.scale", from: 0.92, to: 1, OnboardingMotion.pop),
                            forKey: "pop")
         }
-        icon.image = NSImage(systemSymbolName: wanxiang ? "character.book.closed.fill" : "leaf.fill",
-                             accessibilityDescription: title)
-        icon.contentTintColor = wanxiang ? .systemGreen : .systemTeal
+        icon.image = NSImage(systemSymbolName: frontend.info.symbol, accessibilityDescription: title)
+        icon.contentTintColor = frontend.tint
         name.stringValue = title
-        detail.stringValue = wanxiang ? "词库大，按前后文给候选排序" : "默认引擎，轻快跟手"
+        detail.stringValue = frontend.info.tagline
     }
 }
 

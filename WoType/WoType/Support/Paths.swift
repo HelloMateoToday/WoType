@@ -2,7 +2,7 @@
 //  Paths.swift
 //  WoType
 //
-//  数据放哪里（见 docs/02-架构设计.md §5）：
+//  数据放哪里：
 //    只读数据   WoType.app/Contents/Resources/Data/
 //    用户数据   ~/Library/Application Support/WoType/
 //    缓存       ~/Library/Caches/WoType/

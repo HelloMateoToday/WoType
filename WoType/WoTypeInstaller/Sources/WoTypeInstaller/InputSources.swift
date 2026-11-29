@@ -3,12 +3,12 @@
 //  WoType 安装器
 //
 //  查 WoType 在不在输入法列表里、是不是当前输入法；卸载前把当前输入法从 WoType 切走。
-//  注册由 WoType 自己做（WoType --register）；加进输入法列表、切换由用户在系统设置和菜单栏里做（docs/19）。
+//  注册由 WoType 自己做（WoType --register）；加进输入法列表、切换由用户在系统设置和菜单栏里做。
 //
 //  卸载时**不停用**（TISDisableInputSource）：停用要改 com.apple.inputsources，第三方进程写不进去
 //  （cfprefsd: rejecting write … requires user-preference-write or file-write-data sandbox access），
 //  可系统的输入法服务照样收到「停用了」的通知，菜单里把 WoType 拿掉。名单里却还是启用的，
-//  重装后 WoType --register 看到「已经启用」什么都不做，菜单里就一直没有它（2026-11-13 实测，docs/19）。
+//  重装后 WoType --register 看到「已经启用」什么都不做，菜单里就一直没有它（2026-11-13 实测）。
 //  代价：卸载后输入法菜单里还留着一项「WoType 拼音」，注销或重启后才消失（结果页告诉用户）；重装后直接是启用的。
 //
 //  加没加进输入法列表看这份名单，不看 kTISPropertyInputSourceIsEnabled：后者不可靠，

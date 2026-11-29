@@ -2,7 +2,7 @@
 //  TrialTransport.swift
 //  WoType
 //
-//  体验渠道（docs/21）：调用输入法客户端的内部识别接口，不是官方开放接口，仅供体验，随时失效。
+//  体验渠道：调用输入法客户端的内部识别接口，不是官方开放接口，仅供体验，随时失效。
 //  这个文件夹以后可能整个删掉：删掉后把 VoiceRecognizer.trial、设置里的「体验渠道」一起去掉。
 //
 //  协议照 Setem（sample/voice input/Setem-main）的分析结果，代码是 WoType 自己写的

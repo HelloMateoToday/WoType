@@ -7,8 +7,8 @@
 - WoType 自己的 LICENSE（AGPL-3.0）和 NOTICE；
 - 水杉 macOS 版随包的那几份许可证（照它的 platforms/macos/CMakeLists.txt），只取 WoType
   实际带上的部分：粤语、注音、笔画词库、本地翻译、离线语音这些 WoType 不带，不收；
-- licenses/librime/ 里的：万象引擎用的 librime 发布包和它静态链进去的库（发布包不带许可证，docs/22）；
-- licenses/easydict/ 里的：划词翻译窗口照 Easydict 做的界面（GPL-3.0，docs/16）；
+- licenses/librime/ 里的：万象引擎用的 librime 发布包和它静态链进去的库（发布包不带许可证）；
+- licenses/easydict/ 里的：划词翻译窗口照 Easydict 做的界面（GPL-3.0）；
 - licenses/lucide/ 里的：翻译窗口按钮用的 Lucide 图标（ISC，部分源自 Feather 的是 MIT）；
 - rust-crates.txt：链接进 libwotype_core.a 的每个 Rust crate 的名字、版本、许可和它自带的
   许可证全文（相同的全文只印一次）。水杉 macOS 版的第三方声明没有逐个列这些 crate，

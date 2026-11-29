@@ -20,7 +20,7 @@ use anyhow::{bail, Context, Result};
 
 /// 读哪些词表、按什么顺序（万象默认方案 `wanxiang.dict.yaml` 的 import_tables，去掉 cuoyin）。
 pub const TABLES: [&str; 6] = ["zi", "jichu", "duoyin", "diming", "mingren", "yiren"];
-/// 多字词的最低词频，和 `scripts/make-data.sh` 的默认值一样（docs/05）。
+/// 多字词的最低词频，和 `scripts/make-data.sh` 的默认值一样。
 pub const MIN_WEIGHT: f64 = 50.0;
 /// 热词的词频。
 const HOTWORD_FREQ: f64 = 30000.0;

@@ -42,7 +42,7 @@ pub struct GrammarConfig {
     pub weak_collocation_penalty: f64,
     pub rear_penalty: f64,
     /// 打分乘上这个再交给束搜索。WoType 的词库分和 librime 的尺度不同，
-    /// 在万象的评测语料上扫出来 0.4–0.6 最好（docs/05-万象词库与语法模型.md）。
+    /// 在万象的评测语料上扫出来 0.4–0.6 最好。
     pub weight: f64,
 }
 

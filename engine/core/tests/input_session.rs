@@ -594,7 +594,7 @@ fn demo_caret_editing() {
 
 #[test]
 fn demo_shift_return_tab_home_end_delete() {
-    // 照水杉：⇧⏎ 原样上屏不学、Tab 先上屏再交给应用、Home / End / Delete（docs/17 A1～A3）
+    // 照水杉：⇧⏎ 原样上屏不学、Tab 先上屏再交给应用、Home / End / Delete
     let _guard = lock();
     let engine = demo_engine();
     let e = Some(&engine);
@@ -1749,7 +1749,7 @@ fn full_commit_then_delete_is_not_learned() {
 // 漏一处就是一个问题（docs/bugs/05、06、07）。这里把规则写成对所有来源都要成立的几条，
 // 一张表跑完：加新来源时在 MEMORY_ROWS 里加一行。
 //
-// 现在不满足、但知道原因的写在 MEMORY_KNOWN 里（docs/09）；修好一条就从里面删一条——
+// 现在不满足、但知道原因的写在 MEMORY_KNOWN 里；修好一条就从里面删一条——
 // 表里有、实际已经满足的也算测试失败，免得这张表过期。
 
 /// 一行：哪种来源、打什么、要的是哪个候选。
@@ -1816,12 +1816,12 @@ const RULE_MORE_WINS: &str = "别的词选得更多就换它排第一";
 const RULE_NO_SPILL: &str = "不影响别的输入";
 const RULE_IN_SENTENCE: &str = "夹在句子里也能出";
 
-/// 现在不满足的：(设置，"*" 是每种设置都这样, 输入, 规则, 原因)。见 docs/09。
+/// 现在不满足的：(设置，"*" 是每种设置都这样, 输入, 规则, 原因)。
 const MEMORY_KNOWN: &[(&str, &str, &str, &str)] = &[
     // 有意的：单字最多提到第二（是、的、了 这样的首选不该被偶尔选一次的字顶掉）
     ("*", "shi", RULE_ONCE, "单字最多提到第二"),
     ("*", "shi", RULE_STAYS, "单字最多提到第二"),
-    // 一句里只认一个英文词 / 混合编码词，等并进整句搜索以后解决（docs/09 第二步）
+    // 一句里只认一个英文词 / 混合编码词，等并进整句搜索以后解决
     ("*", "wozaigithubyongpython", RULE_IN_SENTENCE, "一句里只认一个英文词"),
     ("*", "wozaibzhankangithub", RULE_IN_SENTENCE, "一句里只认一个英文词或混合编码词"),
     ("*", "congAzuoquBzhan", RULE_IN_SENTENCE, "一句里只认一个混合编码词"),

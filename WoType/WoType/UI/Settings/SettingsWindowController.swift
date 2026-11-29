@@ -79,7 +79,7 @@ struct SettingsSection {
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
-    /// 设置窗口用到时才建，关掉就放掉（输入法进程常驻，不留着窗口和各页的界面对象，见 docs/07）。
+    /// 设置窗口用到时才建，关掉就放掉（输入法进程常驻，不留着窗口和各页的界面对象）。
     static var shared: SettingsWindowController {
         if let instance { return instance }
         let controller = SettingsWindowController()

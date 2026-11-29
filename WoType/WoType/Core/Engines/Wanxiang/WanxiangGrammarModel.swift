@@ -4,7 +4,7 @@
 //
 //  万象的语法模型 wanxiang-lts-zh-hans.gram（约 400 MB，CC BY 4.0）：不放进 App 包，
 //  下载到 Rime 用户目录（~/Library/Application Support/WoType/rime/），librime 的 octagram 插件在那里找到就用，
-//  按前后文给整句排序（docs/22）。由用户在设置里点「下载」，不想用就删除。
+//  按前后文给整句排序。由用户在设置里点「下载」，不想用就删除。
 //  「检查更新」查 GitHub 上 LTS 发布里这个文件的更新时间，比本机文件新就能更新（重新下载，换上之前照常用旧的）。
 //  2026-11-12 从 76a9241 的 WanxiangGrammarModel.swift 取回。
 //
@@ -52,7 +52,7 @@ final class WanxiangGrammarModel: NSObject, URLSessionDownloadDelegate {
     private var task: URLSessionDownloadTask?
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
 
-    nonisolated static var fileURL: URL { RimeEngine.userDirectory.appendingPathComponent(fileName) }
+    nonisolated static var fileURL: URL { WanxiangProfile.userDirectory.appendingPathComponent(fileName) }
 
     override init() {
         super.init()
@@ -136,7 +136,7 @@ final class WanxiangGrammarModel: NSObject, URLSessionDownloadDelegate {
         try? FileManager.default.removeItem(at: Self.fileURL)
         update = nil
         refresh()
-        RimeEngine.shared.reload()
+        RimeEngine.wanxiang.reload()
         Log.engine.info("删掉了语法模型")
     }
 
@@ -174,7 +174,7 @@ final class WanxiangGrammarModel: NSObject, URLSessionDownloadDelegate {
                 update = .upToDate
                 state = .missing
                 refresh()
-                RimeEngine.shared.reload()
+                RimeEngine.wanxiang.reload()
             } else {
                 state = .failed("下载到的不是语法模型文件")
             }

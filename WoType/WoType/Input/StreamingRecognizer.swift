@@ -237,7 +237,7 @@ final class StreamingRecognizer {
         return partial
     }
 
-    /// 一整段声音在本机识别完（超过 25 秒切开）。云端识别失败时也用它重新识别整段录音（docs/21）。
+    /// 一整段声音在本机识别完（超过 25 秒切开）。云端识别失败时也用它重新识别整段录音。
     static func decodeAll(_ samples: [Float], hotwords: [String]) async throws -> String {
         var parts: [String] = []
         for piece in VoicePCM.splitAtQuiet(samples, rate: 16_000, limit: 25) {

@@ -2,7 +2,7 @@
 //  QwenTrial.swift
 //  WoType
 //
-//  体验渠道：千问输入法的云端识别（docs/21）。仅供体验，随时失效。
+//  体验渠道：千问输入法的云端识别。仅供体验，随时失效。
 //
 //  协议（照 Setem 的分析，代码自己写）：
 //  - wss://voice-input.qianwen.com/ws/v1/voice，网址和请求头里带签名：

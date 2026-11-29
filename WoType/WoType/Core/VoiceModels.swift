@@ -2,7 +2,7 @@
 //  VoiceModels.swift
 //  WoType
 //
-//  语音输入要的两个模型（docs/10-语音输入开发报告.md）：识别 Qwen3-ASR 1.7B、润色 Qwen3.5-2B，
+//  语音输入要的两个模型：识别 Qwen3-ASR 1.7B、润色 Qwen3.5-2B，
 //  都是 MLX 格式，不放进 App 包。用户在设置 › 语音里点「下载」，下 Hugging Face 上的最新版，
 //  存到 ~/Library/Application Support/WoType/models/<目录>/。
 //

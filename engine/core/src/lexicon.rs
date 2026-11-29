@@ -227,7 +227,7 @@ unsafe impl Pod for Packed {}
 
 /// 一个只读数组：自己的 `Vec`，或者映射的快照文件里的一段。
 ///
-/// 映射的那种不占进程的内存（footprint）：用到哪页系统读哪页，内存紧张时随时收回。见 docs/07。
+/// 映射的那种不占进程的内存（footprint）：用到哪页系统读哪页，内存紧张时随时收回。
 enum Store<T: Pod> {
     Owned(Vec<T>),
     Mapped {

@@ -2,9 +2,10 @@
 //  RimeSession.swift
 //  WoType
 //
-//  万象（librime）的输入会话，docs/22。只在主线程用。
-//  按键换成 X11 keysym 交给 process_key，交互照万象方案；上屏文字、组字区、候选从 librime 取出来转成 Snapshot。
+//  librime 引擎（万象、Nova）的输入会话。只在主线程用。
+//  按键换成 X11 keysym 交给 process_key，交互照方案；上屏文字、组字区、候选从 librime 取出来转成 Snapshot。
 //  WoType 自己的键（单按 Shift 切中英、⌃ 候选翻译、语音键）在 InputController 里先拦下了，到不了这里。
+//  方案之间不一样的地方由 RimeProfile 给：会话开关、原样输入记在哪（RimeTypedInput，Nova）、上文写到哪。
 //
 
 import Foundation
@@ -14,9 +15,16 @@ final class RimeSession {
 
     private let api: UnsafeMutablePointer<RimeApi>
     private let id: RimeSessionId
+    /// 建这个会话的引擎（查快捷短语的光标位置）
+    private unowned let engine: RimeEngine
+    /// 方案（RimeProfile）
+    private let profile: RimeProfile
 
-    init?(api: UnsafeMutablePointer<RimeApi>, schema: String) {
+    init?(api: UnsafeMutablePointer<RimeApi>, engine: RimeEngine) {
         self.api = api
+        self.engine = engine
+        profile = engine.profile
+        let schema = profile.schema
         id = api.pointee.create_session!()
         guard id != 0 else {
             Log.engine.error("librime 建不了会话")
@@ -31,10 +39,9 @@ final class RimeSession {
         _ = api.pointee.destroy_session!(id)
     }
 
-    /// 不用重新部署的开关：繁体（万象的 s2s / s2t 一组）、候选里出表情
+    /// 不用重新部署的开关（万象的繁体、表情，Nova 的双拼打法）
     func apply(_ config: Config) {
-        api.pointee.set_option!(id, config.traditional ? "s2t" : "s2s", 1)
-        api.pointee.set_option!(id, "emoji", config.emojiSuggest ? 1 : 0)
+        for (name, on) in profile.options(config) { api.pointee.set_option!(id, name, on ? 1 : 0) }
     }
 
     // MARK: - 按键
@@ -96,7 +103,7 @@ final class RimeSession {
         // 万象在自定义短语的换行前加了零宽空格（照顾 Electron 应用），上屏不要它
         commit = commit.replacingOccurrences(of: "\u{200B}\n", with: "\n")
         // 带光标位置的快捷短语：上屏后光标退到标记处
-        var caretBack = RimeEngine.shared.loadedCustom?.cursors.first { commit.hasSuffix($0.key) }?.value ?? 0
+        var caretBack = engine.loadedCustom?.cursors.first { commit.hasSuffix($0.key) }?.value ?? 0
         if pair, let closing = pairing(&commit) {
             commit += closing
             caretBack += closing.utf16.count
@@ -145,10 +152,14 @@ final class RimeSession {
                                                                          count: strlen($0))) } ?? []
         let split = min(max(Int(composition.sel_start), 0), preedit.count)
         let selected = String(decoding: preedit[..<split], as: UTF8.self)
-        let remaining = String(decoding: preedit[split...], as: UTF8.self)
+        var remaining = String(decoding: preedit[split...], as: UTF8.self)
         let cursor = Int(composition.cursor_pos)
-        let caret: Int? = cursor >= split && cursor < preedit.count
+        var caret: Int? = cursor >= split && cursor < preedit.count
             ? String(decoding: preedit[split..<cursor], as: UTF8.self).utf16.count : nil
+        if let pinyin = typedPinyin(remaining) {
+            remaining = pinyin.text
+            caret = pinyin.caret
+        }
 
         var candidates: [Snapshot.Item] = []
         for i in 0..<Int(menu.num_candidates) {
@@ -255,7 +266,7 @@ final class RimeSession {
         scalar.isASCII && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar))
     }
 
-    // MARK: - 这次输入的状态（照微信输入法的 - = 规则，docs/22）
+    // MARK: - 这次输入的状态（照微信输入法的 - = 规则）
 
     /// 原样输入（打拼音途中按 - 或 +），见 RawInput
     private var raw: RawInput?
@@ -563,6 +574,8 @@ final class RimeSession {
     /// 拼音里的光标在末尾（没用 ← 移进去过）。按原始输入算：万象有时在组字区后面加提示
     /// （/sj 是「/sj 〔未时(日昳)〕」），组字区的光标就不在末尾了
     private var caretAtEnd: Bool {
+        // 换了编码的方案（Nova）librime 光标一直在末尾，拼音里的光标在方案的属性里（nova_quanpin 按 ← → 设）
+        if let typed = profile.typedInput { return (property(typed.cursor) ?? "").isEmpty }
         guard let input = api.pointee.get_input!(id) else { return true }
         return api.pointee.get_caret_pos!(id) >= strlen(input)
     }
@@ -596,13 +609,59 @@ final class RimeSession {
     /// 组字区只有一个 v、i、u（不能做拼音开头的字母）：万象给的是一串英文候选（VA、vs、index、up…），
     /// 这时数字不选词，原样接在后面（v5.0、v3.14、i7；照微信输入法，它这时只有大小写两三个候选，数字超出就原样接上）
     private var loneLetter: Bool {
-        guard raw == nil, let input = api.pointee.get_input!(id).map({ String(cString: $0) }) else { return false }
+        guard raw == nil, var input = api.pointee.get_input!(id).map({ String(cString: $0) }) else { return false }
+        if let typed = typedRaw { input = typed }
         return ["v", "i", "u"].contains(input.lowercased())
+    }
+
+    /// 会话属性（Nova 的 nova_qp_raw 这些）；没有是 nil
+    private func property(_ name: String) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        guard api.pointee.get_property!(id, name, &buffer, buffer.count) != 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// 换了编码的方案（Nova）记下的原样输入；没换（万象）或者是空的时是 nil
+    private var typedRaw: String? {
+        guard let name = profile.typedInput?.raw, let typed = property(name), !typed.isEmpty else { return nil }
+        return typed
+    }
+
+    /// 换了编码的方案（Nova）：组字区没选的那段（双拼编码，音节之间空格，如 ni hk ui jx）换成原始拼音（ni hao shi jie）和光标位置。
+    /// 映射属性是编码每个位置（0...输入长度）对应的拼音位置。没换编码的方案、对不上时（原样输入的网址、邮箱，
+    /// Nova 不转换）返回 nil，照 librime 的组字区显示
+    private func typedPinyin(_ remaining: String) -> (text: String, caret: Int?)? {
+        guard let names = profile.typedInput, let typed = typedRaw, let mapText = property(names.map),
+              let input = api.pointee.get_input!(id).map({ String(cString: $0) }) else { return nil }
+        let map = mapText.split(separator: ",").compactMap { Int($0) }
+        let code = input.utf8.count
+        let rawBytes = Array(typed.utf8)
+        guard map.count == code + 1 else { return nil }
+        let pieces = remaining.split(separator: " ")
+        var position = code - pieces.reduce(0) { $0 + $1.utf8.count }
+        guard position >= 0 else { return nil }
+        // 拼音里的光标（双拼位置）：不在这一段里就是末尾
+        let cursor = Int(property(names.cursor) ?? "").map { map[min(max($0, 0), code)] }
+        var text = "", caret: Int?
+        for piece in pieces {
+            let end = position + piece.utf8.count
+            let from = map[position], to = map[end]
+            guard from <= to, to <= rawBytes.count else { return nil }
+            // 光标在这一段前面：画在已经拼好的文字后面（在第一段前面就是 0，拼音最前面）
+            if let cursor, caret == nil, cursor <= from { caret = text.utf16.count }
+            if to > from {
+                if !text.isEmpty { text += " " }
+                text += String(decoding: rawBytes[from..<to], as: UTF8.self)
+            }
+            position = end
+        }
+        return (text, caret)
     }
 
     /// 打了一半要上屏时的文字：已经选好的那段 + 剩下的原始字母（没选过就是整串原始字母）
     private func pendingText() -> String {
-        guard let input = api.pointee.get_input!(id).map({ String(cString: $0) }), !input.isEmpty else { return "" }
+        guard var input = api.pointee.get_input!(id).map({ String(cString: $0) }), !input.isEmpty else { return "" }
+        if let typed = typedRaw { input = typed }
         var context = RimeContext()
         context.data_size = Int32(MemoryLayout<RimeContext>.stride - MemoryLayout<Int32>.stride)
         guard api.pointee.get_context!(id, &context) != 0 else { return input }
@@ -612,8 +671,10 @@ final class RimeSession {
         let bytes = Array(UnsafeBufferPointer(start: UnsafeRawPointer(preedit).assumingMemoryBound(to: UInt8.self),
                                               count: strlen(preedit)))
         let split = min(Int(composition.sel_start), bytes.count)
-        // 没选的那段组字区是带分隔符的拼音（ni hao），去掉分隔符就是原样的字母
-        let tail = String(decoding: bytes[split...], as: UTF8.self).filter { $0 != " " && $0 != "'" }
+        // 没选的那段组字区是带分隔符的拼音（ni hao），去掉分隔符就是原样的字母。换了编码的方案（Nova）换成原始拼音
+        var tailPreedit = String(decoding: bytes[split...], as: UTF8.self)
+        if let pinyin = typedPinyin(tailPreedit) { tailPreedit = pinyin.text }
+        let tail = tailPreedit.filter { $0 != " " && $0 != "'" }
         return String(decoding: bytes[..<split], as: UTF8.self) + tail
     }
 }
@@ -627,7 +688,11 @@ extension RimeSession: PinyinSession {
         // 词库里本来有的词只是回到原来的排位。万象的 auto_phrase.lua 会多删一个，下载时修补过（scripts/fetch-wanxiang.sh）
         if modifiers & UInt32(WOTYPE_MOD_CONTROL | WOTYPE_MOD_OPTION | WOTYPE_MOD_COMMAND | WOTYPE_MOD_SHIFT) == UInt32(WOTYPE_MOD_SHIFT),
            key == UInt32(WOTYPE_KEY_BACKSPACE) || key == UInt32(WOTYPE_KEY_DELETE), let highlighted = highlightedIndex {
+            // Nova：先让它删完刷新候选时整段重新解码，不然输入没变、首选还挂着删掉的词（RimeProfile.reopenProperty）
+            if let reopen = profile.reopenProperty { api.pointee.set_property!(id, reopen, "1") }
             _ = api.pointee.delete_candidate!(id, highlighted)
+            // 不是学到的词（没删什么）时 librime 不刷新，标记别留到下一键
+            if let reopen = profile.reopenProperty { api.pointee.set_property!(id, reopen, "") }
             return snapshot(handled: true)
         }
         let plain = modifiers & UInt32(WOTYPE_MOD_CONTROL | WOTYPE_MOD_OPTION | WOTYPE_MOD_COMMAND | WOTYPE_MOD_SHIFT) == 0
@@ -693,6 +758,13 @@ extension RimeSession: PinyinSession {
         } else if plain, (0x31...0x39).contains(key), let picked = pick(Int(key) - 0x30) {
             return picked
         }
+        // 换了编码的方案（Nova）：回车上屏打的字母（交给 librime 的话上屏的是它的双拼编码：nova → niba），照微信
+        if profile.typedInput != nil, plain, key == UInt32(WOTYPE_KEY_RETURN), !idle {
+            let text = pendingText()
+            endInput()
+            api.pointee.clear_composition!(id)
+            return snapshot(handled: true, extraCommit: text, pair: false)
+        }
         guard let sym = Self.keysym(key) else { return snapshot(handled: false) }
         let isPunctuation = key > 0x20 && key < 0x7F && !Unicode.Scalar(key)!.properties.isAlphabetic && !(0x30...0x39).contains(key)
         punctuationKey = isPunctuation ? key : nil
@@ -743,13 +815,20 @@ extension RimeSession: PinyinSession {
         return snapshot(handled: true, extraCommit: text, pair: false)
     }
 
-    func setFocused(_ focused: Bool) {}
+    /// 换了输入框，上一个输入框里上屏的字不再当上文（要上文的方案，Nova）
+    func setFocused(_ focused: Bool) {
+        if let name = profile.contextProperty { api.pointee.set_property!(id, name, "-") }
+    }
 
-    /// 要光标前的文字：判断数字后的标点、汉字和数字之间补空格
+    /// 要光标前的文字：判断数字后的标点、汉字和数字之间补空格；Nova 还交给 GPT-2 当上文
     var wantsContext: Bool { true }
+
+    var contextLength: Int { profile.contextLength }
 
     func setContext(_ text: String) {
         contextBefore = text.unicodeScalars.last
+        // 新输入的第一个键之前写进方案的属性（Nova 的 GPT-2 插件在出候选时读走）；"-" 是没有上文
+        if let name = profile.contextProperty { api.pointee.set_property!(id, name, text.isEmpty ? "-" : text) }
     }
 
     func commitText(_ text: String) -> Snapshot? {

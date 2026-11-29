@@ -2,7 +2,7 @@
 //  OnboardingSteps.swift
 //  WoType
 //
-//  新手引导每一步的内容（docs/18）：标题、说明，下面是这一步真能用的控件——
+//  新手引导每一步的内容：标题、说明，下面是这一步真能用的控件——
 //  启用输入法、选引擎、试用区（PracticeInput.swift）、划词翻译、语音（识别方式、润色和翻译用什么）、
 //  下载模型、添加服务商、语音的试用。
 //  说明、清单、提示里的按键画成键帽（KeyCaps.text，写法是 {control}、{control+option+T}）。
@@ -139,6 +139,17 @@ final class OnboardingStepView: NSView {
     }
 
     /// 标题和说明（说明里的 {…} 画成键帽）。
+    /// 「选择拼音引擎」的说明：哪些装好就能用、哪些要先下载（照引擎声明，加、删引擎不用改这里）
+    static var engineSubtitle: String {
+        let names = { (bundled: Bool) in
+            EngineCatalog.all.filter { $0.bundled == bundled }.map(\.name).joined(separator: "、")
+        }
+        let ready = names(true), download = names(false)
+        let head = download.isEmpty ? "\(ready)装好就能用" : ready.isEmpty ? "\(download)要先下载词库和模型"
+            : "\(ready)装好就能用，\(download)要先下载词库和模型"
+        return head + "。以后可以在设置里随时换。"
+    }
+
     static func copy(_ step: OnboardingStep, engine: String) -> (String, String) {
         switch step {
         case .welcome:
@@ -148,7 +159,7 @@ final class OnboardingStepView: NSView {
         case .permissions:
             ("允许权限", "语音输入、划词翻译、符号自动补全要用到这两项权限，都在本机使用，不会上传。")
         case .engine:
-            ("选择拼音引擎", "两个引擎都在本机运行，以后可以在设置里随时换。下面的模型能让首选更准，不下载也能正常打字。")
+            ("选择拼音引擎", Self.engineSubtitle)
         case .typing:
             ("试试打字和候选翻译", "在下面打 nihao，候选出来后单按 {control}，高亮的候选翻成英文，再按 {return} 上屏译文。")
         case .selectionShow:
@@ -202,7 +213,7 @@ final class OnboardingStepView: NSView {
             views.append(text("好了。以后点菜单栏的输入法菜单\(InputSwitchKeys.orPress)切换。", size: 12, color: .secondaryLabelColor))
             return views
         }
-        // 不替用户启用、切换：第三方程序请求启用要在系统设置里点「允许」，停用更是补不回来（docs/19）。照左边的动画手动添加
+        // 不替用户启用、切换：第三方程序请求启用要在系统设置里点「允许」，停用更是补不回来。照左边的动画手动添加
         let settings = SettingButton(title: "打开键盘设置") {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?InputSources")!)
         }
@@ -236,19 +247,15 @@ final class OnboardingStepView: NSView {
     private var choiceCards: [(id: String, card: ChoiceCard)] = []
 
     private func engineChoices() -> [NSView] {
-        let engine = Settings.shared.config.pinyinEngine
-        let choices: [(id: String, title: String, detail: String, symbol: String, color: NSColor)] = [
-            ("msime", "水杉", "默认。随 App 带词库和小模型，按键最跟手；可以再下 24 MB 的整句模型。",
-             "leaf.fill", .systemTeal),
-            ("wanxiang", "万象", "万象拼音的 Rime 方案：整句准，选过的词马上往前排，日期、计算器、符号等玩法更多。",
-             "character.book.closed.fill", .systemGreen),
-        ]
-        choiceCards = choices.map { choice in
-            (choice.id, ChoiceCard(title: choice.title, detail: choice.detail,
-                                   icon: SettingsIcon(symbol: choice.symbol, color: choice.color),
-                                   selected: engine == choice.id) { [weak self] in
-                Settings.shared.update { $0.pinyinEngine = choice.id }
-                for (id, card) in self?.choiceCards ?? [] { card.setSelected(id == choice.id) }
+        let current = Settings.shared.config.pinyinEngine
+        // 照引擎的声明画（EngineRegistry）。要先下载的引擎（Nova）选了就在后台下，好了自动切过去；改选别的就不再自动切
+        choiceCards = EngineRegistry.frontends.map { engine in
+            let id = engine.info.id
+            return (id, ChoiceCard(title: engine.info.name, detail: engine.info.onboarding, icon: engine.icon,
+                                   selected: current == id || engine.selecting) { [weak self] in
+                for other in EngineRegistry.frontends where other.info.id != id { other.cancelSelect() }
+                engine.select()
+                for (cardID, card) in self?.choiceCards ?? [] { card.setSelected(cardID == id) }
             })
         }
         let column = NSStackView(views: choiceCards.map(\.card))
@@ -258,53 +265,12 @@ final class OnboardingStepView: NSView {
         return [column]
     }
 
-    /// 所选引擎的模型（选引擎那一页，跟着选中的引擎换）：水杉的整句大模型、万象的语法模型，可下可不下
+    /// 所选引擎的模型、词库（选引擎那一页，跟着选中的引擎换）：由引擎给（EngineFrontend.onboardingRows）。
+    /// 正在为某个引擎下载（选了 Nova、还没下好）时画它的
     private func engineModelRows() -> [NSView] {
-        let wanxiang = Settings.shared.config.pinyinEngine == "wanxiang"
-        let title = wanxiang ? "万象语法模型（可选）" : "水杉整句大模型（可选）"
-        let icon = SettingsIcon(symbol: "arrow.down.circle.fill", color: .systemBlue)
-        let download = SettingButton(title: "下载") {
-            if wanxiang {
-                WanxiangGrammarModel.shared.download()
-            } else {
-                if ["none", "small"].contains(Settings.shared.config.msimeModel) {
-                    Settings.shared.update { $0.msimeModel = "large" }
-                }
-                MsimeHost.shared.downloadSettledModel()
-            }
-        }
-        let row: NSView
-        var note = "不下也能打字，以后可以在设置 › 拼音引擎里下载。"
-        if wanxiang {
-            switch WanxiangGrammarModel.shared.state {
-            case .installed(let bytes):
-                row = SettingsKit.row(title: title, detail: "已下载（\(bytes / 1_048_576) MB）", icon: icon,
-                                      accessory: Status("已下载", ok: true))
-                note = "已经在用了。"
-            case .downloading(let written, let total):
-                row = SettingsKit.row(title: title, detail: total > 0 ? "正在下载 \(written * 100 / total)%" : "正在连接…",
-                                      icon: icon, accessory: progress(total > 0 ? Double(written) / Double(total) : 0))
-                note = "下载在后台继续，可以先往下走。"
-            case .failed:
-                row = SettingsKit.row(title: title, detail: "下载失败，请检查网络后重试。", icon: icon, accessory: download)
-            case .missing:
-                row = SettingsKit.row(title: title, detail: "约 400 MB，按前后文给候选排序。", icon: icon, accessory: download)
-            }
-        } else {
-            let host = MsimeHost.shared
-            switch host.settledModelState {
-            case "installed":
-                row = SettingsKit.row(title: title, detail: "已下载（24 MB）", icon: icon, accessory: Status("已下载", ok: true))
-                note = "已经在用了。"
-            case "installing":
-                row = SettingsKit.row(title: title, detail: "正在下载 \(Int(host.settledModelProgress * 100))%", icon: icon,
-                                      accessory: progress(host.settledModelProgress))
-                note = "下载在后台继续，可以先往下走。"
-            default:
-                row = SettingsKit.row(title: title, detail: "约 24 MB，打字停顿时把整句再排一遍。", icon: icon, accessory: download)
-            }
-        }
-        return [SettingsKit.card([row]), self.note(note)]
+        let engine = EngineRegistry.frontends.first(where: \.selecting) ?? EngineRegistry.current
+        let (rows, note) = engine.onboardingRows()
+        return [SettingsKit.card(rows), self.note(note)]
     }
 
     // MARK: - 5 打字和候选翻译
@@ -1004,8 +970,8 @@ final class LiveSection: NSStackView {
         orientation = .vertical
         alignment = .leading
         spacing = 12
-        let names = [OnboardingModel.didChange, Settings.didChange, MsimeHost.settledModelDidChange,
-                     WanxiangGrammarModel.didChange, VoiceModels.didChange, CloudSpeech.didChange]
+        let names = [OnboardingModel.didChange, Settings.didChange, VoiceModels.didChange, CloudSpeech.didChange]
+            + EngineRegistry.notifications
         for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.rebuild() }

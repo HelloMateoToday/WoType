@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 下载 librime 官方 macOS 发布包（含 lua、octagram、predict 三个插件），解到 build/librime/（docs/22）。
+# 下载 librime 官方 macOS 发布包（含 lua、octagram、predict 三个插件），解到 build/librime/。
 #
 #   scripts/fetch-librime.sh
 #

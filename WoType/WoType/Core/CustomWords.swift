@@ -39,9 +39,8 @@ enum CustomWords {
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
         guard reload else { return }
-        MsimeHost.shared.syncCustomWords(words)
-        // 万象写进自定义短语（RimeCustom），重新部署
-        RimeEngine.shared.refreshCustom()
+        // 水杉同步进个人词典，librime 的引擎写进自定义短语（RimeCustom）重新部署
+        EngineRegistry.customWordsSaved(words)
     }
 
     /// 用系统的汉字转拼音猜词的拼音（音节用空格分开）；多音字可能猜错，界面上让用户检查。

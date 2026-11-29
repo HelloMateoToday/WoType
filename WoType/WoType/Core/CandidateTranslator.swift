@@ -3,7 +3,7 @@
 //  WoType
 //
 //  候选翻译：候选窗开着时单按 ⌃，把高亮的候选（连同已经选好的那段）翻成设置里的语言，显示在候选窗底下的译文条里，
-//  ⏎ 上屏译文（docs/14）。翻译用 FreeTranslate（Packages/FreeTranslate），只在主线程用。
+//  ⏎ 上屏译文。翻译用 FreeTranslate（Packages/FreeTranslate），只在主线程用。
 //
 
 import Foundation

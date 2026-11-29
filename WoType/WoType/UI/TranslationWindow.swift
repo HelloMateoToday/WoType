@@ -2,8 +2,8 @@
 //  TranslationWindow.swift
 //  WoType
 //
-//  翻译并显示的窗口（docs/16），照 Easydict 的固定窗口（EZBaseQueryWindow、EZBaseQueryViewController、
-//  EZWindowManager、EZLayoutManager，screenshots/3.png）。对照表在 docs/16，这里只记要点：
+//  翻译并显示的窗口，照 Easydict 的固定窗口（EZBaseQueryWindow、EZBaseQueryViewController、
+//  EZWindowManager、EZLayoutManager，screenshots/3.png）。这里只记要点：
 //  - 带透明标题栏（28）的不激活面板：能拖空白处移动、能拖边改宽（最小 360），高度跟着内容；记住位置和宽度。
 //  - 出现时成为 key、光标放进原文框（不激活 WoType）；失去 key 就收起（钉住的除外），Esc 收起。
 //    出现时在浮动层，钉住提到工具层，取消钉住回普通层。
@@ -306,7 +306,7 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
     }
     private var streams: [ObjectIdentifier: Stream] = [:]
 
-    /// AI 翻译源边生成边显示（docs/16 第二期，照 Easydict 的 StreamService 和 screenshots/4.mp4）：
+    /// AI 翻译源边生成边显示（照 Easydict 的 StreamService 和 screenshots/4.mp4）：
     /// 收到的字马上交给卡片，卡片用打字机一个字一个字地出（最新的几个字从浅到深）、长高时窗口跟着平滑长高；
     /// 生成中有停止按钮；中途出错保留已经生成的、下面写原因；一个字都没有就和普通的失败一样
     private func askStreaming(_ card: ResultCard, model: CloudModel, query: Query, generation: Int) {

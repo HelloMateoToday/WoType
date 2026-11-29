@@ -28,9 +28,9 @@ WowType — https://github.com/Gloridust/WowType
 License: MIT OR Apache-2.0
 Commit: 1e31c67
 
-The original Wanxiang pinyin engine under engine/core (docs/15) is copied from
+The original Wanxiang pinyin engine under engine/core is copied from
 WowType; engine/UPSTREAM.md lists the local changes. Since 2026-11-15 the
-Wanxiang engine runs on librime (below, docs/22); this code stays in the
+Wanxiang engine runs on librime (below); this code stays in the
 repository but is not built (cargo feature "wanxiang").
 
 librime-octagram — https://github.com/lotem/librime-octagram
@@ -48,7 +48,7 @@ plugins librime-lua (hchunhui/librime-lua ec52e48, BSD-3-Clause, bundles
 Lua 5.4, MIT), librime-octagram (lotem/librime-octagram dfcc151, BSD-3-Clause)
 and librime-predict (rime/librime-predict 920bd41, BSD-3-Clause)
 
-The Wanxiang pinyin engine (docs/22) loads the official macOS release of
+The Wanxiang pinyin engine loads the official macOS release of
 librime from Contents/Frameworks; it is not modified. librime statically links
 Boost (BSL-1.0), glog (BSD-3-Clause), LevelDB (BSD-3-Clause), marisa-trie
 (BSD-2-Clause OR LGPL-2.1-or-later), OpenCC (Apache-2.0) and yaml-cpp (MIT).
@@ -72,6 +72,34 @@ second one.
 Online dictionary updates come from rime-wanxiang-data and the grammar model
 from RIME-LMDG, both downloaded when the user asks for them.
 
+Nova (星语输入法) nova-macos — https://github.com/nova-ime/nova-macos
+License: GPL-3.0 (GPL-3.0.txt in Licenses)
+Version: commit 821e685 (1.0.4, 2026-11-27)
+
+engine/nova holds Nova's input scheme, Lua scripts and the GPT-2 plugin
+nova_lm, built as librime-nova-lm.dylib and run on the same librime as the
+Wanxiang engine. Every change WoType made is listed in
+engine/nova/UPSTREAM.md. Licenses/nova-engine-GPL-3.0.txt names the parts.
+
+nova-model — https://github.com/nova-ime/nova-model
+License: GPL-3.0
+
+The GPT-2 Chinese model gpt2.gguf and its character table charmap.tsv are
+downloaded when the user picks Nova; they are not shipped with the app.
+Nova's dictionary is built on the user's Mac from the released Wanxiang
+zrm-fuzhu dictionary (rime-wanxiang, CC BY 4.0, above).
+
+ggml — https://github.com/ggml-org/ggml
+License: MIT (ggml-MIT.txt in Licenses)
+Version: v1.0.0, statically linked into librime-nova-lm.dylib
+
+rime-prelude — https://github.com/rime/rime-prelude
+License: LGPL-3.0 (rime-prelude-LGPL-3.0.txt in Licenses)
+Version: commit 082425e
+
+punctuation.yaml and key_bindings.yaml in Resources/Data/nova come from it
+unchanged.
+
 OpenCC — https://github.com/BYVoid/OpenCC
 License: Apache-2.0 (OpenCC-Apache-2.0.txt in Licenses)
 
@@ -90,7 +118,7 @@ their own licenses (see crates/engine/licenses and docs/third-party.md there).
 Commit: 6de43c05d45c426421f39f536818c52719527e8a (2026-11-11)
 
 msime-host-api is linked into libwotype_core.a and is the default pinyin
-engine (docs/12; the Wanxiang engine above is the other one, docs/22).
+engine (the Wanxiang engine above is the other one).
 GPLv3 section 13 allows combining it with this AGPLv3 work.
 
 The app carries the license texts in Contents/Resources/Licenses, collected at

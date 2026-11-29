@@ -1360,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "msime-client-base"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "libc",
  "msime-path-trust",
@@ -1373,7 +1373,7 @@ dependencies = [
 [[package]]
 name = "msime-client-core"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -1405,7 +1405,7 @@ dependencies = [
 [[package]]
 name = "msime-client-providers"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "base64 0.23.1",
  "bzip2",
@@ -1437,7 +1437,7 @@ dependencies = [
 [[package]]
 name = "msime-client-services"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -1470,7 +1470,7 @@ dependencies = [
 [[package]]
 name = "msime-engine"
 version = "0.2.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "chinese-ime-lm",
  "chinese-number",
@@ -1499,7 +1499,7 @@ dependencies = [
 [[package]]
 name = "msime-host-api"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "base64 0.23.1",
  "cpal",
@@ -1529,7 +1529,7 @@ dependencies = [
 [[package]]
 name = "msime-host-windows"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "msime-client-core",
  "msime-client-providers",
@@ -1542,7 +1542,7 @@ dependencies = [
 [[package]]
 name = "msime-input-runtime"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "chinese-ime-lm",
  "msime-client-core",
@@ -1557,7 +1557,7 @@ dependencies = [
 [[package]]
 name = "msime-path-trust"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "libc",
 ]
@@ -1565,7 +1565,7 @@ dependencies = [
 [[package]]
 name = "msime-script-runtime"
 version = "0.1.0"
-source = "git+https://github.com/metasequoiaime/msime.git?rev=6de43c05d45c426421f39f536818c52719527e8a#6de43c05d45c426421f39f536818c52719527e8a"
+source = "git+https://github.com/metasequoiaime/msime.git?rev=bb7c2982743a5d6cbc1abfe50a0886ae72aed911#bb7c2982743a5d6cbc1abfe50a0886ae72aed911"
 dependencies = [
  "wasmi",
 ]

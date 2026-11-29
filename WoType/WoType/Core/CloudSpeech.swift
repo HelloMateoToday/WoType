@@ -2,7 +2,7 @@
 //  CloudSpeech.swift
 //  WoType
 //
-//  云端识别（docs/21）：用户自己填 API 密钥的官方接口，要能边说边出字（流式）。现在有 xAI；
+//  云端识别：用户自己填 API 密钥的官方接口，要能边说边出字（流式）。现在有 xAI；
 //  以后加厂商：CloudSpeechProvider 加一项，Input/CloudRecognizers 里加一个识别器。
 //  DeepSeek 的接口不流式（整段上传），用户定了不接（2026-11-14）。
 //  密钥和云端润色存在同一个 cloud-keys.json 里，account 是「speech.<id>」。

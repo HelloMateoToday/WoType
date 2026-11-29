@@ -2,7 +2,7 @@
 //  OnboardingViews.swift
 //  WoType
 //
-//  新手引导窗口里的部件（docs/18）：进度点，和翻页用的弹簧动画。
+//  新手引导窗口里的部件：进度点，和翻页用的弹簧动画。
 //  动画照 Arion（ui/shared/theme 的 Page、Settle、Quick、Exit），用 Core Animation 的弹簧做，
 //  参数用 SpringCurve 换算（duration / bounce → stiffness / damping），和语音浮窗一致。
 //

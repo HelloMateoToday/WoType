@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打安装包：Release 构建 → 签名 → 包成「安装 WoType.app」→ 做成 DMG（docs/19）。
+# 打安装包：Release 构建 → 签名 → 包成「安装 WoType.app」→ 做成 DMG。
 #
 #   scripts/make-installer.sh [--no-build] [--notarize]
 #

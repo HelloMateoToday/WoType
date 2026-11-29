@@ -108,6 +108,19 @@ class SettingsPage: NSViewController {
     var config: Config { Settings.shared.config }
 
     func update(_ change: (inout Config) -> Void) { Settings.shared.update(change) }
+
+    /// 挂在设置窗口上的确认框（不用阻塞式的弹窗：会卡住整个输入法进程）。按了 button 才做 then
+    func confirm(_ message: String, _ info: String, _ button: String, _ then: @escaping () -> Void) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = info
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { then() }
+        }
+    }
 }
 
 /// 滚动条一直用 macOS 的悬浮样式（细的、滚动时才出来），不管接没接鼠标：
@@ -334,11 +347,10 @@ final class HabitsPage: SettingsPage {
     override var pageSubtitle: String { "中英切换、标点和空格。" }
 
     override func build() -> [NSView] {
-        // 万象里 / 是功能前缀（/sj 时间、/sym 符号，docs/22），按 / 输入顿号不起作用
-        let wanxiang = config.pinyinEngine == "wanxiang"
-        let slash = switchRow("按 / 输入顿号", wanxiang ? "万象里 / 用来打 /sj 时间、/sym 符号，这一项不起作用。" : "按 / 输入「、」。",
-                              \.slashDunhao, "ellipsis", .systemOrange)
-        if wanxiang { SettingsKit.setInactive(slash) }
+        // 有的引擎把 / 拿去做别的（万象的 /sj、Nova 的 /fh）：这时这一项不起作用（引擎声明的 slashNote）
+        let slashNote = EngineRegistry.current.info.slashNote
+        let slash = switchRow("按 / 输入顿号", slashNote ?? "按 / 输入「、」。", \.slashDunhao, "ellipsis", .systemOrange)
+        if slashNote != nil { SettingsKit.setInactive(slash) }
         return [
             SettingsKit.sectionTitle("中英切换"),
             SettingsKit.card([
@@ -369,57 +381,56 @@ final class HabitsPage: SettingsPage {
 final class PinyinPage: SettingsPage {
     override var pageTitle: String { "拼音设置" }
     override var pageSubtitle: String {
-        "跟着当前引擎（\(config.pinyinEngine == "wanxiang" ? "万象" : "水杉")）走，两个引擎分开记。"
+        "跟着当前引擎（\(EngineRegistry.current.info.name)）走，各个引擎分开记。"
     }
 
+    /// 照当前引擎的声明画：双拼列它支持的方案，繁体、学到的词有才画，纠错、模糊音的说明是它的；
+    /// 最后是它自己的分组（EngineFrontend.pinyinSections）
     override func build() -> [NSView] {
-        let wanxiang = config.pinyinEngine == "wanxiang"
+        let engine = EngineRegistry.current
+        let info = engine.info
         let switchEngine = LinkButton(title: "切换引擎 ›") { SettingsWindowController.shared.navigate(to: "engine") }
-        return [
+        var input = [shuangpinRow(info)]
+        if info.traditional {
+            input.append(switchRow("繁体字", "候选词转成繁体（按字转换）。", \.traditional, "character", .systemBrown))
+        }
+        var views: [NSView] = [
             SectionHeader(title: "输入方式", accessory: switchEngine),
-            SettingsKit.card([
-                shuangpinRow(wanxiang: wanxiang),
-                switchRow("繁体字", "候选词转成繁体（按字转换）。", \.traditional, "character", .systemBrown),
-            ]),
+            SettingsKit.card(input),
             SettingsKit.sectionTitle("纠错和模糊音"),
             SettingsKit.card([
-                wanxiang
-                    ? switchRow("按错键自动纠正", "zhognguo 也能打出「中国」，整句会没有关着准。", \.wanxiangTypoCorrection,
-                                "wand.and.stars", .systemPurple,
-                                help: "万象的纠错：按成相邻的键、两个键按反，也能认出你想打的拼音。\n\n"
-                                    + "代价是整句首选准确率低一些、打字稍慢，所以默认关。")
-                    : switchRow("按错键自动纠正", "zhognguo 也能打出「中国」。", \.typoCorrection, "wand.and.stars", .systemPurple,
-                                help: "按成相邻的键、两个键按反、多按或漏按一个键，都能认出你想打的拼音。"),
-                SettingsKit.row(title: "模糊音", detail: fuzzySummary(config.pinyinEngine),
+                switchRow("按错键自动纠正", info.correctionDetail, \.currentEngine.typoCorrection, "wand.and.stars", .systemPurple,
+                          help: info.correctionHelp),
+                SettingsKit.row(title: "模糊音", detail: fuzzySummary(),
                                 help: "分不清的两个音当成一样的：开了 z = zh，打 zidao 也能出「知道」。\n\n"
-                                    + "水杉有 11 条规则，万象有 10 条；两个引擎开的规则分开记，这里改的是当前引擎的。",
+                                    + "\(info.name)有 \(info.fuzzyRuleIDs.count) 条规则，各个引擎开的规则分开记，这里改的是当前引擎的。"
+                                    + (info.fuzzyNote.isEmpty ? "" : "\n\n" + info.fuzzyNote),
                                 icon: SettingsIcon(symbol: "ear.fill", color: .systemTeal),
                                 accessory: SettingButton(title: "设置…") { [weak self] in
                                     guard let window = self?.view.window else { return }
                                     FuzzyRulesSheet.present(on: window)
                                 }),
             ]),
-        ] + (wanxiang ? [
-            SettingsKit.sectionTitle("学到的词"),
-            SettingsKit.card([
+        ]
+        if let help = info.learnedWordsHelp {
+            views.append(SettingsKit.sectionTitle("学到的词"))
+            views.append(SettingsKit.card([
                 SettingsKit.row(title: "删掉学错的词", detail: "右上角带小圆点的是学出来的词：用 ← → 高亮它，按 ⇧⌫ 删掉。",
-                                help: "万象会记住你选过的词，常用的排到前面。一串拼音分几段选（比如 tijiao 先选「提价」再选「哦」），"
-                                    + "会记成一个新词「提价哦」，下次排在「提交」前面。\n\n"
-                                    + "这种词库里没有、纯学出来的词，候选右上角有个小圆点。按 ⇧⌫（或 ⇧⌦）删掉高亮的这个词，以后就不再出现。\n\n"
-                                    + "没有小圆点的是词库里本来就有的词：按 ⇧⌫ 只是把学到的排位清掉，词还在原来的位置。",
-                                icon: SettingsIcon(symbol: "delete.backward.fill", color: .systemRed)),
-            ]),
-        ] : [
-            // 万象的 v 加数字是旧引擎的，librime 版用万象自己的 R1234（docs/22），没有专属设置
-            SettingsKit.sectionTitle("水杉专属"),
-            SettingsKit.card(msimeRows()),
-        ])
+                                help: help, icon: SettingsIcon(symbol: "delete.backward.fill", color: .systemRed)),
+            ]))
+        }
+        for section in engine.pinyinSections(in: self) {
+            views.append(SettingsKit.sectionTitle(section.title))
+            views.append(SettingsKit.card(section.rows))
+        }
+        return views
     }
 
-    /// 双拼：「关闭」加上支持的方案，一个下拉框（配置里还是开关 + 方案两项）。两个引擎都支持这 4 种，共用一份设置
-    private func shuangpinRow(wanxiang: Bool) -> NSView {
-        let profiles = Self.shuangpinProfiles
-        let selected = !config.shuangpin ? 0 : (profiles.firstIndex { $0.0 == config.shuangpinProfile } ?? 0) + 1
+    /// 双拼：「关闭」加上当前引擎支持的方案，一个下拉框（配置里还是开关 + 方案两项，所有引擎共用）。
+    /// 当前引擎没有的方案（Nova 没有首道）显示成「关闭」：引擎照全拼打
+    private func shuangpinRow(_ info: EngineInfo) -> NSView {
+        let profiles = info.shuangpinProfiles
+        let selected = !config.shuangpin ? 0 : (profiles.firstIndex { $0.0 == config.shuangpinProfile }.map { $0 + 1 } ?? 0)
         let popUp = SettingPopUp(items: ["关闭"] + profiles.map(\.1), selected: selected) { [weak self] index in
             self?.update { config in
                 config.shuangpin = index > 0
@@ -430,27 +441,9 @@ final class PinyinPage: SettingsPage {
                                icon: SettingsIcon(symbol: "keyboard.fill", color: .systemIndigo), accessory: popUp)
     }
 
-    /// 水杉才有的：搜表情和符号、拆字。
-    private func msimeRows() -> [NSView] {
-        [
-            SettingsKit.row(title: "搜表情和符号", detail: "⇧E 表情、⇧M 颜文字、⇧S 符号。",
-                            help: "先按 ⇧E（或 ⇧M、⇧S），再打拼音搜索，比如 ⇧E 后打 kaixin 找 😄。",
-                            icon: SettingsIcon(symbol: "square.grid.2x2.fill", color: .systemPink),
-                            accessory: KeyBadge("⇧E")),
-            switchRow("拆字", "按 ⇧C 再打部件的拼音，找不认识的字。", \.chaizi, "square.split.2x1.fill", .systemBrown,
-                      help: "按 ⇧C 再打各部件的拼音，比如 mumu 找「林」「相」。\n\n"
-                          + "开着时，打大写 C 开头的英文也会进入拆字，打完按 ⏎ 原样上屏。"),
-        ]
-    }
-}
-
-extension PinyinPage {
-    /// 双拼方案：水杉的 shuangpin_profile 和设置里显示的名字（照水杉的设置页）
-    static let shuangpinProfiles = [("xiaohe", "小鹤"), ("ziranma", "自然码"), ("microsoft", "微软"), ("shoudao", "首道")]
-
-    /// 模糊音那一行的说明：这个引擎开了哪些。
-    func fuzzySummary(_ engine: String) -> String {
-        let rules = config[keyPath: Config.fuzzyRulesKey(for: engine)]
+    /// 模糊音那一行的说明：当前引擎开了哪些。
+    func fuzzySummary() -> String {
+        let rules = config.currentEngine.fuzzyRules
         if rules.isEmpty { return "没有开启。开了 z = zh，zidao 也能打出「知道」。" }
         let shown = rules.prefix(4).map { $0.replacingOccurrences(of: "=", with: " = ") }.joined(separator: "、")
         return rules.count > 4 ? "已开启 \(rules.count) 项：\(shown) 等" : "已开启：\(shown)"
@@ -523,7 +516,7 @@ final class VoicePage: SettingsPage {
         ]
     }
 
-    /// 识别方式（docs/21）：本机、添加的云端识别，或某个体验渠道。体验渠道第一次选时先弹说明。
+    /// 识别方式：本机、添加的云端识别，或某个体验渠道。体验渠道第一次选时先弹说明。
     private func recognitionRow() -> NSView {
         let choice = config.voiceRecognizer
         let popUp = ActionPopUp()
@@ -942,11 +935,23 @@ final class AboutPage: SettingsPage {
                 credit("万象拼音", "方案、词库和语法模型 · CC BY 4.0 · amzxyz", "character.book.closed.fill", .systemGreen,
                        "https://github.com/amzxyz/rime-wanxiang",
                        help: "万象引擎用的万象拼音方案和词库 rime-wanxiang（标准版），在线更新的词库 rime-wanxiang-data，"
-                           + "语法模型 RIME-LMDG，作者 amzxyz，CC BY 4.0。"),
-                credit("Rime 输入法引擎", "librime · 万象引擎 · BSD-3-Clause", "gearshape.2.fill", .systemIndigo,
+                           + "语法模型 RIME-LMDG，作者 amzxyz，CC BY 4.0。\n\n"
+                           + "Nova 的词库也来自万象：下载正式发布的 rime-wanxiang-zrm-fuzhu，在本机转成 Nova 的编码。"),
+                credit("Nova 星语输入法", "拼音引擎 · GPL-3.0", "sparkles", .systemPurple,
+                       "https://github.com/nova-ime/nova-macos",
+                       help: "Nova 引擎用了 nova-macos 的输入方案、Lua 脚本和 GPT-2 插件 nova_lm（GPL-3.0），"
+                           + "WoType 的改动记在源码的 engine/nova/UPSTREAM.md。"),
+                credit("Nova 中文模型", "GPT-2 整句模型 · GPL-3.0", "cpu", .systemPurple,
+                       "https://github.com/nova-ime/nova-model",
+                       help: "Nova 给整句打分用的 GPT-2 中文模型和字表（nova-model，GPL-3.0），不随 App 带，用 Nova 时下载。"),
+                credit("ggml", "Nova 的模型推理 · MIT", "square.stack.3d.up.fill", .systemGray,
+                       "https://github.com/ggml-org/ggml",
+                       help: "Nova 的 GPT-2 插件静态链接 ggml（MIT）在本机跑模型。"),
+                credit("Rime 输入法引擎", "librime · 万象、Nova 引擎 · BSD-3-Clause", "gearshape.2.fill", .systemIndigo,
                        "https://github.com/rime/librime",
-                       help: "万象引擎跑在 librime 官方发布包上，带 librime-lua、librime-octagram、librime-predict 三个插件，"
-                           + "都是 BSD-3-Clause；它静态链接 Boost、glog、LevelDB、marisa-trie、OpenCC、yaml-cpp，插件带 Lua。"),
+                       help: "万象和 Nova 都跑在 librime 官方发布包上，带 librime-lua、librime-octagram、librime-predict 三个插件，"
+                           + "都是 BSD-3-Clause；它静态链接 Boost、glog、LevelDB、marisa-trie、OpenCC、yaml-cpp，插件带 Lua。"
+                           + "Nova 的标点、按键配置来自 rime-prelude（LGPL-3.0）。"),
                 credit("Arion", "语音输入照它移植 · AGPL-3.0", "mic.fill", .systemRed,
                        "https://github.com/AstraFoundry/Arion"),
                 credit("Qwen 语音模型", "Qwen3-ASR、Qwen3.5 · Apache-2.0", "waveform", .systemPurple,

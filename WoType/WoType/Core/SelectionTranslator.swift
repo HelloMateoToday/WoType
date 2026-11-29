@@ -2,7 +2,7 @@
 //  SelectionTranslator.swift
 //  WoType
 //
-//  划词翻译的翻译这一步（docs/16）：判断原文是什么语言、定方向（智能方向），再按设置的引擎翻——
+//  划词翻译的翻译这一步：判断原文是什么语言、定方向（智能方向），再按设置的引擎翻——
 //  机器翻译用 FreeTranslate 的池子，AI 翻译用「云端模型」里选的一个。只在主线程用。
 //  翻译并显示的窗口一次问好几个翻译源（Source）：FreeTranslate 的每一家、系统翻译（macOS 26 起）、每个云端模型。
 //
@@ -117,7 +117,7 @@ final class SelectionTranslator {
         } catch {
             Log.input.info("划词翻译失败：\(String(describing: error), privacy: .public)")
             let name = engine == "auto" ? nil : Self.machineEngines.first { $0.id == engine }?.name
-            // 有道等对有的内容返回空译文（docs/16）：算没有结果
+            // 有道等对有的内容返回空译文：算没有结果
             if String(describing: error).contains("返回内容无效") {
                 throw Failure(message: "没有结果", warning: true)
             }
@@ -179,7 +179,7 @@ final class SelectionTranslator {
         }
     }
 
-    /// 流式 AI 翻译（翻译窗口，docs/16 第二期，照 Easydict 的 StreamService）：生成中把到目前为止要显示的译文
+    /// 流式 AI 翻译（翻译窗口，照 Easydict 的 StreamService）：生成中把到目前为止要显示的译文
     /// 交给 onText（主线程，没节流，窗口自己 0.3 秒刷一次），结束返回整理好的全文。
     /// 开头的 <think>…</think> 不显示（还没想完时什么都不显示）。没有结果算警告
     func streamAI(_ text: String, to target: Language, model: CloudModel,

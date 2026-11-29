@@ -2,7 +2,7 @@
 //  TrialRecognizerTests.swift
 //  WoTypeTests
 //
-//  识别方式的设置和体验渠道（docs/21）。不连网：只测消息怎么拼、服务器的回复怎么读。
+//  识别方式的设置和体验渠道。不连网：只测消息怎么拼、服务器的回复怎么读。
 //
 
 import Foundation

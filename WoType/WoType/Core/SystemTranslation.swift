@@ -2,7 +2,7 @@
 //  SystemTranslation.swift
 //  WoType
 //
-//  翻译窗口的「系统翻译」（docs/16）：macOS 自带的 Translation 框架，离线。
+//  翻译窗口的「系统翻译」：macOS 自带的 Translation 框架，离线。
 //  macOS 26 起有不经过 SwiftUI 的 TranslationSession(installedSource:target:)（Easydict 在 macOS 15 上靠 SwiftUI 的
 //  .translationTask，WoType 不用 SwiftUI），只能用已经下载好的语言，没下载的不弹系统的下载窗，提示去系统设置下载。
 //  单独一个文件：Translation 框架也有 TranslationError，和 FreeTranslate 的重名。

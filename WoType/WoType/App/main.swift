@@ -23,13 +23,21 @@ if CommandLine.arguments.contains("--leave") {
 }
 
 // WoType --rime-build <目录>：在线更新万象词库时用新词表编译词库，做完就退出（RimeLexiconUpdater）。
-// 编译峰值 1.1 GB，放在子进程里，内存不留在输入法进程（docs/22）
+// 编译峰值 1.1 GB，放在子进程里，内存不留在输入法进程
 if let flag = CommandLine.arguments.firstIndex(of: "--rime-build"), CommandLine.arguments.count > flag + 1 {
-    exit(RimeEngine.build(userDirectory: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)
+    exit(WanxiangProfile.build(userDirectory: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)
+}
+
+// WoType --nova-convert / --nova-build <目录>：下载的万象词库转成 Nova 的编码、再编译，各一个子进程，做完就退出（NovaData）
+if let flag = CommandLine.arguments.firstIndex(of: "--nova-convert"), CommandLine.arguments.count > flag + 1 {
+    exit(NovaProfile.convert(work: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)
+}
+if let flag = CommandLine.arguments.firstIndex(of: "--nova-build"), CommandLine.arguments.count > flag + 1 {
+    exit(NovaProfile.build(work: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)
 }
 
 /// 被单元测试当作宿主启动时不注册输入法：已安装的 WoType 占着同一个连接名，也不需要准备拼音引擎。
-/// WoType --onboarding [--step N] [--mock]：只开新手引导窗口，同样不注册（调试引导不用装，docs/18）。
+/// WoType --onboarding [--step N] [--mock]：只开新手引导窗口，同样不注册（调试引导不用装）。
 let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
 // 改名前的 WowType 留下的用户数据和设置搬过来

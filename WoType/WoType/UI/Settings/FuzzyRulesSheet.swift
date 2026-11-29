@@ -33,7 +33,7 @@ final class FuzzyRulesSheet: NSWindowController {
         let content = makeContent()
         window.contentView = content
         reload()
-        // 高度按内容算：两个引擎的规则条数不一样（水杉 11 条、万象 10 条）
+        // 高度按内容算：每个引擎的规则条数不一样（EngineInfo.fuzzyGroups）
         content.layoutSubtreeIfNeeded()
         window.setContentSize(NSSize(width: Self.width, height: content.fittingSize.height))
     }
@@ -62,7 +62,7 @@ final class FuzzyRulesSheet: NSWindowController {
         let reset = SettingButton(title: "恢复默认") { [weak self] in
             Settings.shared.update { config in
                 // 默认那几条里只留当前引擎有的（万象没有 an=ang 这类）
-                let known = Set(FuzzyRule.groups(for: config.pinyinEngine).flatMap(\.1).map(\.id))
+                let known = Set(EngineCatalog.info(config.pinyinEngine).fuzzyRuleIDs)
                 config[keyPath: Self.rulesKey] = FuzzyRule.defaults.filter(known.contains)
             }
             self?.reload()
@@ -123,7 +123,7 @@ final class FuzzyRulesSheet: NSWindowController {
     private func reload() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let enabled = Set(Settings.shared.config[keyPath: Self.rulesKey])
-        for (i, (group, rules)) in FuzzyRule.groups(for: Settings.shared.config.pinyinEngine).enumerated() {
+        for (i, (group, rules)) in EngineCatalog.info(Settings.shared.config.pinyinEngine).fuzzyGroups.enumerated() {
             let title = SettingsKit.sectionTitle(group.rawValue)
             if i > 0, let last = stack.arrangedSubviews.last {
                 stack.setCustomSpacing(14, after: last)
@@ -177,10 +177,8 @@ final class FuzzyRulesSheet: NSWindowController {
         return row
     }
 
-    /// 改的是当前引擎的那份（两个引擎的规则分开存，docs/15）
-    private static var rulesKey: WritableKeyPath<Config, [String]> {
-        Config.fuzzyRulesKey(for: Settings.shared.config.pinyinEngine)
-    }
+    /// 改的是当前引擎的那份（每个引擎分开存，Config.engines）
+    private static let rulesKey: WritableKeyPath<Config, [String]> = \.currentEngine.fuzzyRules
 
     private func updateCount() {
         let count = Settings.shared.config[keyPath: Self.rulesKey].count
@@ -192,8 +190,7 @@ final class FuzzyRulesSheet: NSWindowController {
         Settings.shared.update { config in
             var enabled = Set(config[keyPath: rulesKey])
             if on { enabled.insert(rule.id) } else { enabled.remove(rule.id) }
-            config[keyPath: rulesKey] = FuzzyRule.groups(for: config.pinyinEngine).flatMap(\.1).map(\.id)
-                .filter(enabled.contains)
+            config[keyPath: rulesKey] = EngineCatalog.info(config.pinyinEngine).fuzzyRuleIDs.filter(enabled.contains)
         }
     }
 }

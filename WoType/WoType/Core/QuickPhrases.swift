@@ -44,9 +44,8 @@ enum QuickPhrases {
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
         guard reload else { return }
-        MsimeHost.shared.syncQuickPhrases(phrases)
-        // 万象写进自定义短语（RimeCustom），重新部署
-        RimeEngine.shared.refreshCustom()
+        // 水杉同步进个人词典，librime 的引擎写进自定义短语（RimeCustom）重新部署
+        EngineRegistry.quickPhrasesSaved(phrases)
     }
 
     /// 编码：只留英文字母，小写；不合法（空、有别的字符、太长）时为 nil。

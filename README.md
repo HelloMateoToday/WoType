@@ -21,7 +21,10 @@ https://github.com/user-attachments/assets/35b39386-b53e-442d-a4e4-4a50798d4dbd
 
 WoType 是一个开源、免费的 macOS 原生输入法，把拼音打字、语音输入和翻译放在一起：
 
-- **两个拼音引擎**：默认用[水杉输入法](https://github.com/metasequoiaime/msime)的引擎、词库和整句模型；也可以切到 [librime](https://github.com/rime/librime) + [万象拼音](https://github.com/amzxyz/rime-wanxiang)。设置里随时切换。
+- **三个拼音引擎**，设置里随时切换：
+  - **水杉**（默认）：[水杉输入法](https://github.com/metasequoiaime/msime)的引擎、词库和整句模型，随 App 带，装好就能用，按键最跟手。
+  - **万象**：[librime](https://github.com/rime/librime) + [万象拼音](https://github.com/amzxyz/rime-wanxiang)，整句准，日期、符号等玩法多。
+  - **Nova**：[Nova 星语输入法](https://github.com/nova-ime/nova-macos)的引擎（librime + GPT-2 中文模型），整句最准；词库和模型第一次用时下载（约 150 MB）。
 - **语音输入**：按住一个键说话，边说边出字，松开就上屏，口头禅和语气词自动清掉。可以用本机模型识别，录音不出电脑。
 - **翻译**：打字时翻译候选、选中文字翻译、说中文直接输入英文。
 
@@ -149,12 +152,14 @@ WoType 没有自己的服务器，不收集使用数据。词库、设置和下�
 │  InputMethodKit 外壳（Swift / AppKit）                                           │
 │  按键处理 · 候选窗 · 设置 · 新手引导 · 语音浮窗 · 划词翻译                        │
 │                                                                                  │
-│   ┌─ 拼音引擎（二选一）──────────────────┐   ┌─ 翻译 ──────────────────────┐    │
+│   ┌─ 拼音引擎（三选一）──────────────────┐   ┌─ 翻译 ──────────────────────┐    │
 │   │ 水杉：msime-host-api                  │   │ FreeTranslate（Swift 包）   │    │
 │   │   → libwotype_core.a（Rust 静态库）   │   │ 多家免费翻译接口，自动备选   │    │
 │   │ 万象：librime 官方包（运行时载入）    │   └─────────────────────────────┘    │
 │   │   + 万象拼音方案（打包时预编译）      │                                      │
-│   └───────────────────────────────────────┘   语音润色规则：Rust（libwotype_core）│
+│   │ Nova：同一份 librime + Nova 方案      │   语音润色规则：Rust（libwotype_core）│
+│   │   + GPT-2 插件（ggml）；词库、模型下载│                                      │
+│   └───────────────────────────────────────┘                                      │
 │                                                                                  │
 │   语音识别：本机 → wotype-voice 子进程 │ 云端 / 体验渠道 → WebSocket / HTTP       │
 └──────────────────────────────────────────────────────────────────────────────────┘
@@ -172,6 +177,8 @@ WoType 没有自己的服务器，不收集使用数据。词库、设置和下�
 | `WoType/WoTypeInstaller` | DMG 里的「安装 WoType.app」：安装、更新、卸载 |
 | `WoType/WoTypeTests` | 单元测试 |
 | `engine/core` | Rust 核心 `libwotype_core.a`：接水杉引擎、语音润色规则。里面还有早期的 Rust 版万象引擎，现在不参与编译（`wanxiang` 特性） |
+| `engine/nova` | Nova 引擎：输入方案、Lua 脚本和 GPT-2 插件 `nova_lm` 的源码（来自 nova-macos，改动记在 `UPSTREAM.md`） |
+| `engines.list`、`scripts/engines` | 打包带哪几个拼音引擎（一行一个），每个引擎的打包步骤 |
 | `Packages/FreeTranslate` | 免费翻译库（GPL-3.0） |
 | `scripts` | 编译、下载数据、打包脚本 |
 | `licenses` | 随 App 分发的第三方许可证（其余的在编译时收集） |
@@ -183,7 +190,8 @@ WoType 没有自己的服务器，不收集使用数据。词库、设置和下�
 
 - Xcode（带 macOS SDK）和它的 Metal 工具链：`xcodebuild -downloadComponent MetalToolchain`
 - Rust（[rustup](https://rustup.rs)，1.80 或更新）
-- 能访问 GitHub：第一次编译会下载水杉词库、librime 和万象方案（这些数据不放在仓库里）
+- [CMake](https://cmake.org)（`brew install cmake`）：编 Nova 的 GPT-2 插件要用
+- 能访问 GitHub：第一次编译会下载水杉词库、librime、万象方案、Nova 方案和 ggml（这些不放在仓库里）
 
 打安装包：
 
@@ -232,7 +240,10 @@ WoType 用到了下面这些项目的代码或数据，各自保留原来的版�
 |---|---|---|
 | [Arion](https://github.com/AstraFoundry/Arion) | AGPL-3.0-only | 语音输入（浮窗、听写流程、按键处理、识别和分段、热词、口语清理、场景、润色提示词）照它移植，每个移植的文件开头写着出处 |
 | [水杉输入法 msime](https://github.com/metasequoiaime/msime) | GPL-3.0-only（引擎 MPL-2.0） | 默认拼音引擎：`msime-host-api` 链进 Rust 核心 |
-| [librime](https://github.com/rime/librime) | BSD-3-Clause | 万象引擎：App 里带官方 macOS 发布包（含 [librime-lua](https://github.com/hchunhui/librime-lua)、[librime-octagram](https://github.com/lotem/librime-octagram)、[librime-predict](https://github.com/rime/librime-predict) 插件），没有改动 |
+| [librime](https://github.com/rime/librime) | BSD-3-Clause | 万象、Nova 引擎：App 里带官方 macOS 发布包（含 [librime-lua](https://github.com/hchunhui/librime-lua)、[librime-octagram](https://github.com/lotem/librime-octagram)、[librime-predict](https://github.com/rime/librime-predict) 插件），没有改动 |
+| [Nova 星语输入法 nova-macos](https://github.com/nova-ime/nova-macos) | GPL-3.0 | Nova 引擎：输入方案、Lua 脚本和 GPT-2 插件，放在 `engine/nova`，改动逐条记在 `engine/nova/UPSTREAM.md` |
+| [ggml](https://github.com/ggml-org/ggml) | MIT | Nova 的 GPT-2 插件静态链接它在本机跑模型 |
+| [rime-prelude](https://github.com/rime/rime-prelude) | LGPL-3.0 | Nova 方案里的标点、按键配置 |
 | [FluentRead](https://github.com/FluentRead/FluentRead) | GPL-3.0 | `Packages/FreeTranslate` 照它移植各家免费翻译接口的调用方式、备选池和冷却规则 |
 | [WowType](https://github.com/Gloridust/WowType) | MIT OR Apache-2.0 | 项目最早从这个 Linux 输入法移植 |
 | [mlx-swift](https://github.com/ml-explore/mlx-swift)、[mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm)、[mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift)、[swift-transformers](https://github.com/huggingface/swift-transformers) | MIT | 语音服务运行识别和润色模型 |
@@ -247,7 +258,8 @@ WoType 用到了下面这些项目的代码或数据，各自保留原来的版�
 |---|---|---|
 | [msime-dictionary](https://github.com/metasequoiaime/msime-dictionary) | GPL-3.0（含[雾凇拼音](https://github.com/iDvel/rime-ice)）；词频表 CC BY-SA 4.0 | 水杉词库，随 App 分发，可以在线更新 |
 | [chinese-ime-lm](https://github.com/metasequoiaime/chinese-ime-lm) | Apache-2.0 | 水杉整句模型 |
-| [万象拼音 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)、[rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)、[RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（作者 amzxyz） | CC BY 4.0 | 万象方案和词库（打包时预编译）、在线更新的词库、语法模型（用户自己下载） |
+| [万象拼音 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)、[rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)、[RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（作者 amzxyz） | CC BY 4.0 | 万象方案和词库（打包时预编译）、在线更新的词库、语法模型（用户自己下载）；Nova 的词库也是下载万象正式发布的 zrm-fuzhu 词库，在本机转成 Nova 的编码 |
+| [nova-model](https://github.com/nova-ime/nova-model) | GPL-3.0 | Nova 的 GPT-2 中文模型和字表，用户用 Nova 时下载，不随 App 分发 |
 | [pypinyin](https://github.com/mozillazg/python-pinyin) | MIT | 汉字读音表（经 Arion） |
 | [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) | BSD-2-Clause 类 | 英文发音词典（经 Arion） |
 | [Qwen3-ASR](https://huggingface.co/mlx-community/Qwen3-ASR-1.7B-8bit)、[Qwen3.5](https://huggingface.co/mlx-community/Qwen3.5-2B-4bit) | Apache-2.0 | 本机语音识别和润色模型，用户在设置里下载，不随 App 分发 |

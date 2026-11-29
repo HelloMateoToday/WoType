@@ -2,7 +2,7 @@
 //  RimeLexiconUpdater.swift
 //  WoType
 //
-//  万象（librime）的词库在线更新（docs/22）：从万象的数据仓库（rime-wanxiang-data，CC BY 4.0）下载每天发布的
+//  万象（librime）的词库在线更新：从万象的数据仓库（rime-wanxiang-data，CC BY 4.0）下载每天发布的
 //  dicts.zip，词表格式和万象方案里的一样，换掉方案的 dicts/ 再编译。
 //  App 包里的方案和预编译词库不动（有签名，也是退路）：新词表和编译结果放在 Rime 用户目录的 dicts/、build/，
 //  librime 优先用用户目录的；用户点「恢复内置版本」就删掉这两样。
@@ -52,7 +52,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
     // MARK: - 路径和版本
 
     /// 更新的词表，librime 编译时优先用（和共享目录的 dicts/ 同名）
-    nonisolated static var dictsDirectory: URL { RimeEngine.userDirectory.appendingPathComponent("dicts", isDirectory: true) }
+    nonisolated static var dictsDirectory: URL { WanxiangProfile.userDirectory.appendingPathComponent("dicts", isDirectory: true) }
     private nonisolated static var versionFile: URL { dictsDirectory.appendingPathComponent(".wotype-version.json") }
 
     nonisolated static var installed: Installed? {
@@ -62,7 +62,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
 
     /// App 包里那份方案的发布日期（Data/rime/.release 是「v18.1.13 rime-wanxiang-base.zip 2026-11-14」）。
     nonisolated static var bundledDate: Date? {
-        let url = RimeEngine.sharedDirectory.appendingPathComponent(".release")
+        let url = WanxiangProfile.sharedDirectory.appendingPathComponent(".release")
         guard let text = try? String(contentsOf: url, encoding: .utf8),
               let day = text.split(whereSeparator: \.isWhitespace).last else { return nil }
         let formatter = DateFormatter()
@@ -165,7 +165,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
     /// 用回 App 包里的词库：删掉更新的词表和它编出来的词库，重新初始化
     func restoreBundled() {
         state = .idle
-        RimeEngine.shared.replaceFiles {
+        RimeEngine.wanxiang.replaceFiles {
             try? FileManager.default.removeItem(at: Self.dictsDirectory)
             Self.removeBuiltTables()
         }
@@ -226,7 +226,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
                 }
                 let staged = work.appendingPathComponent("user", isDirectory: true)
                 let installed = Installed(updatedAt: release?.updatedAt ?? Date(), installedAt: Date())
-                RimeEngine.shared.replaceFiles {
+                RimeEngine.wanxiang.replaceFiles {
                     Self.moveIn(staged: staged, installed: installed)
                     try? FileManager.default.removeItem(at: work)
                 }
@@ -249,15 +249,15 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
         let user = work.appendingPathComponent("user", isDirectory: true)
         let dicts = user.appendingPathComponent("dicts", isDirectory: true)
         try? fm.createDirectory(at: dicts, withIntermediateDirectories: true)
-        let bundled = RimeEngine.sharedDirectory.appendingPathComponent("dicts", isDirectory: true)
+        let bundled = WanxiangProfile.sharedDirectory.appendingPathComponent("dicts", isDirectory: true)
         for name in (try? fm.contentsOfDirectory(atPath: bundled.path)) ?? [] where name.hasSuffix(".dict.yaml") {
             let file = source.appendingPathComponent(name)
             guard fm.fileExists(atPath: file.path) else { continue }
             try? fm.copyItem(at: file, to: dicts.appendingPathComponent(name))
         }
         // 带上现在的补丁（模糊音、双拼），编出来的拼写表和用的时候一样，换上以后不用再重建
-        for name in (try? fm.contentsOfDirectory(atPath: RimeEngine.userDirectory.path)) ?? [] where name.hasSuffix(".custom.yaml") {
-            try? fm.copyItem(at: RimeEngine.userDirectory.appendingPathComponent(name), to: user.appendingPathComponent(name))
+        for name in (try? fm.contentsOfDirectory(atPath: WanxiangProfile.userDirectory.path)) ?? [] where name.hasSuffix(".custom.yaml") {
+            try? fm.copyItem(at: WanxiangProfile.userDirectory.appendingPathComponent(name), to: user.appendingPathComponent(name))
         }
         guard let executable = Bundle.main.executableURL else { return "找不到 WoType" }
         let result = run(executable.path, ["--rime-build", user.path])
@@ -265,7 +265,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
         let table = "build/wanxiang.table.bin"
         let size = { (url: URL) in ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int64) ?? 0 }
         let built = size(user.appendingPathComponent(table))
-        let reference = size(RimeEngine.sharedDirectory.appendingPathComponent(table))
+        let reference = size(WanxiangProfile.sharedDirectory.appendingPathComponent(table))
         guard result.status == 0, built > 0, built >= reference * 8 / 10 else {
             Log.engine.error("编译万象词库失败（退出码 \(result.status)，\(built) 字节）：\(result.error.suffix(2000), privacy: .public)")
             return "编译词库失败"
@@ -282,7 +282,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
         try? encoder.encode(installed).write(to: staged.appendingPathComponent("dicts/.wotype-version.json"))
         try? fm.removeItem(at: dictsDirectory)
         try? fm.moveItem(at: staged.appendingPathComponent("dicts"), to: dictsDirectory)
-        let build = RimeEngine.userDirectory.appendingPathComponent("build", isDirectory: true)
+        let build = WanxiangProfile.userDirectory.appendingPathComponent("build", isDirectory: true)
         try? fm.createDirectory(at: build, withIntermediateDirectories: true)
         let built = staged.appendingPathComponent("build", isDirectory: true)
         for name in (try? fm.contentsOfDirectory(atPath: built.path)) ?? [] where name.hasSuffix(".bin") {
@@ -294,7 +294,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
 
     /// 用户目录 build/ 里万象主词库编出来的文件（恢复内置时删掉，librime 改用 App 包里预编译的）
     private nonisolated static func removeBuiltTables() {
-        let build = RimeEngine.userDirectory.appendingPathComponent("build", isDirectory: true)
+        let build = WanxiangProfile.userDirectory.appendingPathComponent("build", isDirectory: true)
         for name in ["wanxiang.table.bin", "wanxiang.prism.bin", "wanxiang.reverse.bin"] {
             try? FileManager.default.removeItem(at: build.appendingPathComponent(name))
         }
@@ -320,7 +320,7 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
     }
 
     private func autoUpdateIfDue() {
-        guard Settings.shared.config.wanxiangAutoUpdateLexicon, Settings.shared.config.pinyinEngine == "wanxiang" else { return }
+        guard Settings.shared.config.engineSettings("wanxiang").autoUpdateLexicon, Settings.shared.config.pinyinEngine == "wanxiang" else { return }
         let last = UserDefaults.standard.object(forKey: "rimeLexiconLastCheck") as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) > 24 * 3600 else { return }
         check { [weak self] _ in self?.update() }

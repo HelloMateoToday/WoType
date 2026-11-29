@@ -27,7 +27,7 @@ final class QuickPhrasesPage: SettingsPage, NSSearchFieldDelegate {
     override var rebuildsOnChange: Bool { false }
     override var pageTitle: String { "快捷短语" }
     override var pageSubtitle: String {
-        config.pinyinEngine == "wanxiang" ? "地址、邮箱、常用回复：打几个字母就出整段文字。"
+        !EngineRegistry.current.info.quickPhraseKey ? "地址、邮箱、常用回复：打几个字母就出整段文字。"
             : "地址、邮箱、常用回复：打几个字母就出整段文字，也可以按 ⇧K 再打编码。"
     }
 
@@ -55,8 +55,8 @@ final class QuickPhrasesPage: SettingsPage, NSSearchFieldDelegate {
         let card = makeListCard()
         listCard = card
         let inline = SettingsKit.row(title: "打编码时出现在候选里",
-                                     detail: config.pinyinEngine == "wanxiang"
-                                         ? "关掉后快捷短语不出现（万象没有 ⇧K）。" : "关掉后只能按 ⇧K 再打编码。",
+                                     detail: !EngineRegistry.current.info.quickPhraseKey
+                                         ? "关掉后快捷短语不出现（只有水杉有 ⇧K）。" : "关掉后只能按 ⇧K 再打编码。",
                                      help: "打的拼音正好是编码时，短语排在第一页的最后（横排放不下时在下一行，按 = 翻过去）。\n\n"
                                          + "关掉后用水杉时只能按 ⇧K 再打编码；万象没有 ⇧K 模式，关掉后快捷短语就不出现。",
                                      icon: SettingsIcon(symbol: "text.quote", color: .systemGreen),

@@ -2,14 +2,14 @@
 //  OnboardingWindowController.swift
 //  WoType
 //
-//  新手引导窗口（docs/18），布局照 Arion ui/pages/onboarding：960×600，左边 440 宽是插图（放得下缩小的横排候选窗），
+//  新手引导窗口，布局照 Arion ui/pages/onboarding：960×600，左边 440 宽是插图（放得下缩小的横排候选窗），
 //  右边顶上是进度点，中间是这一步的内容，底下是「返回」和「继续 / 完成」。
 //  「继续」能不能点由 OnboardingFlow.ready 按真实状态定；翻页往前进的方向滑（OnboardingMotion）。
 //
 //  四种打开方式：
 //  - 设置窗口侧边栏的「新手引导」；
 //  - 还没弹过引导时，输入法启动后自动弹出；
-//  - 安装器的「开始使用」（docs/19）：WoType 没在跑就带 --show-onboarding 启动它，在跑就发 showRequest 通知。
+//  - 安装器的「开始使用」：WoType 没在跑就带 --show-onboarding 启动它，在跑就发 showRequest 通知。
 //    引导和输入法在同一个进程里，用户边看边用 WoType（单独运行的引导和输入法是同一个 App，开着时系统不再启动输入法）；
 //  - 单独运行，调试不用装：open -n …/WoType.app --args --onboarding [--step 5] [--mock]。
 //    这时不注册输入法、不准备拼音引擎（main.swift），关窗口就退出。
@@ -22,7 +22,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// 单独运行（--onboarding）
     nonisolated static let isStandalone = CommandLine.arguments.contains("--onboarding")
 
-    /// 安装器的「开始使用」请正在跑的 WoType 打开引导（分布式通知，docs/19）
+    /// 安装器的「开始使用」请正在跑的 WoType 打开引导（分布式通知）
     nonisolated static let showRequest = Notification.Name("com.acme.inputmethod.WoType.showOnboarding")
 
     /// 点过「完成」。存在 UserDefaults 里（和输入法进程、单独运行的进程共用）

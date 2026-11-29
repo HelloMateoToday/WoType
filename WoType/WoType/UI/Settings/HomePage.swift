@@ -306,26 +306,10 @@ struct Feature {
                 }),
     ]
 
-    /// 当前引擎的快捷键：万象没有水杉的 ⇧E 搜表情，日期时间是打 /rq（万象方案的，docs/22）
+    /// 当前引擎的快捷键：引擎在通用的那份上改（日期怎么打、有没有 ⇧E 搜表情，EngineFrontend.homeShortcuts）
     static func shortcuts(for engine: String) -> [Feature] {
-        guard engine == "wanxiang" else { return shortcuts }
-        return shortcuts.compactMap { feature in
-            switch feature.title {
-            case "搜表情和符号": nil
-            case "日期时间": wanxiangDate
-            default: feature
-            }
-        }
+        EngineRegistry.frontend(engine).homeShortcuts(shortcuts)
     }
-
-    private static let wanxiangDate = Feature(
-        title: "日期时间", detail: "打 /rq 出今天的日期，/sj 出时间。",
-        symbol: "calendar", color: .systemBlue, badge: "/rq", page: "pinyin",
-        demo: DemoScript.make { s in
-            s.caption("打 /rq 出今天的日期")
-            s.type("/rq", todayCandidates)
-            s.choose(0)
-        })
 
     /// 打开这一页时演示卡片放的：几项主要功能连着放一遍，看 WoType 能做什么。指向下面的功能再放单项。
     static let overview: Feature = {
@@ -338,7 +322,7 @@ struct Feature {
     }()
 
     /// 日期时间的候选：今天。
-    private static var todayCandidates: [String] {
+    static var todayCandidates: [String] {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         return ["y年M月d日", "yyyy-MM-dd", "yyyy/MM/dd"].map { format in

@@ -51,19 +51,19 @@ path = "src/bin/probe.rs"
 required-features = ["wanxiang"]
 
 [dependencies]
-# 旧的万象引擎（docs/15，wanxiang 特性）
+# 旧的万象引擎（wanxiang 特性）
 anyhow = { version = "1.0", optional = true }
 # 语法模型（.gram，几百 MB）用内存映射读
 memmap2 = { version = "0.9", optional = true }
 # 语音润色的规则（照 Arion 的 Go 正则移植，Go 和 regex 都是 RE2 的写法）
 regex = "1"
 # 水杉输入法的宿主层（拼音引擎、神经重排、标点、联想等），msime_client_* C 接口随本库的静态库导出。
-# 锁定 commit，升级见 docs/12。GPL-3.0-only，和 WoType 的 AGPL-3.0-only 可以合并分发。
-msime-host-api = { git = "https://github.com/metasequoiaime/msime.git", rev = "6de43c05d45c426421f39f536818c52719527e8a" }
+# 锁定 commit，升级GPL-3.0-only，和 WoType 的 AGPL-3.0-only 可以合并分发。
+msime-host-api = { git = "https://github.com/metasequoiaime/msime.git", rev = "bb7c2982743a5d6cbc1abfe50a0886ae72aed911" }
 
 [features]
 default = []
-# 旧的万象拼音引擎（docs/15）：2026-11-15 起「万象」改用 librime（docs/22），默认不编译，代码留着方便恢复。
+# 旧的万象拼音引擎：2026-11-15 起「万象」改用 librime，默认不编译，代码留着方便恢复。
 # 跑它的测试、工具：cargo test --features wanxiang …
 wanxiang = ["dep:anyhow", "dep:memmap2"]
 

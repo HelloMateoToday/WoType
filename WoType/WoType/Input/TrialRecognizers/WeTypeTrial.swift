@@ -2,7 +2,7 @@
 //  WeTypeTrial.swift
 //  WoType
 //
-//  体验渠道：微信输入法的云端识别（docs/21）。仅供体验，随时失效。
+//  体验渠道：微信输入法的云端识别。仅供体验，随时失效。
 //
 //  协议（照 Setem 的分析，代码自己写）：
 //  - wss://wetype.weixin.qq.com/（子协议 wxws_pb），每条消息是包成 protobuf 的一个 HTTP 请求，一问一答；

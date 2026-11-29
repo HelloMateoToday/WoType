@@ -2,7 +2,7 @@
 //  OnboardingFlow.swift
 //  WoType
 //
-//  新手引导的步骤和规则（docs/18），照 Arion apps/desktop/ui/entities/onboarding：
+//  新手引导的步骤和规则，照 Arion apps/desktop/ui/entities/onboarding：
 //  「继续」能不能点只看真实状态（ready）；跳过的步骤不显示、不算进度（skipped、progress）；
 //  前进后退记下方向，翻页动画据此往哪边滑（move）。只有逻辑，不碰界面，单元测试直接测。
 //
@@ -15,7 +15,7 @@ nonisolated enum OnboardingStep: Int, CaseIterable {
     case enable
     /// 允许麦克风和辅助功能（语音、划词翻译、符号自动补全要用），可以先跳过
     case permissions
-    /// 水杉还是万象；所选引擎的模型（水杉的大模型、万象的语法模型）在这一页下载，可下可不下
+    /// 选拼音引擎（EngineRegistry 里的所有引擎）；所选引擎要下载的东西在这一页下载（水杉的大模型、万象的语法模型可下可不下，Nova 的词库必须下）
     case engine
     /// 试用区：打字和候选翻译
     case typing
@@ -131,7 +131,7 @@ nonisolated struct OnboardingFlow: Equatable {
     var isFirst: Bool { step == OnboardingStep.allCases.first }
 
     /// 前进（delta > 0）或后退一步，跳过不显示的步骤。前进要这一步 ready；走不动返回 false。
-    /// 往前走到「添加输入法」时，已经加好、切过去了就直接跳过（安装器已经教过了，docs/19）；往回走还能看到
+    /// 往前走到「添加输入法」时，已经加好、切过去了就直接跳过（安装器已经教过了）；往回走还能看到
     @discardableResult
     mutating func move(_ delta: Int, _ state: OnboardingState) -> Bool {
         let forward = delta > 0

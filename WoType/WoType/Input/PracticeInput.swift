@@ -2,7 +2,7 @@
 //  PracticeInput.swift
 //  WoType
 //
-//  新手引导的试用区（docs/18）：引导窗口自己接按键，不经过系统输入法。
+//  新手引导的试用区：引导窗口自己接按键，不经过系统输入法。
 //  引导单独运行（--onboarding）时在另一个进程里，替普通文本框打字的会是装好的那份 WoType；
 //  从设置打开时又在输入法进程自己里面。两种情况都不靠 IMK：PracticeTextView 不给系统输入法（inputContext 为 nil），
 //  按键交给 PracticeInputController，它照 InputController 的做法驱动当前拼音引擎的会话、真的候选窗、

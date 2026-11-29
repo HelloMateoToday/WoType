@@ -3,7 +3,7 @@
 //  WoType 安装器
 //
 //  一个窗口，页面依次换：首页（安装、卸载）→ 进度 → 教程（添加 / 移除 WoType 的动画）或结果。
-//  卸载要在确认框里再点一次（docs/19）。
+//  卸载要在确认框里再点一次。
 //
 
 import AppKit
@@ -220,7 +220,7 @@ final class InstallerWindowController: NSWindowController, NSWindowDelegate {
 
     private func uninstall(removeData: Bool) {
         Task {
-            // 在输入法列表里的，卸载完显示移除教程：名单只有系统设置能改，要用户自己点 －（docs/19）。
+            // 在输入法列表里的，卸载完显示移除教程：名单只有系统设置能改，要用户自己点 －。
             // WoType.app 等用户关掉教程再删：App 删了，系统设置可能就不列 WoType 了，用户没处点 －
             let listed = await Installer.inputStatus().enabled
             let page = ProgressPage(title: "正在卸载 WoType…",

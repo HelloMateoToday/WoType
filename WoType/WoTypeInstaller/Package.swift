@@ -1,5 +1,5 @@
 // swift-tools-version:6.2
-// WoType 安装器：DMG 里双击的那个 App，安装、卸载 WoType 输入法（docs/19-安装程序.md）。
+// WoType 安装器：DMG 里双击的那个 App，安装、卸载 WoType 输入法。
 // scripts/make-installer.sh 编译它、包成「安装 WoType.app」，要装的 WoType.app 放在它的 Contents/Library/ 里。
 import PackageDescription
 

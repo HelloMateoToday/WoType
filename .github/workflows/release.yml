@@ -54,13 +54,16 @@ jobs:
             exit 1
           fi
 
-      - name: 准备 Metal 工具链和 Rust
+      - name: 准备 Metal 工具链、Rust 和 CMake
         run: |
           # 语音服务的 MLX 着色器要用 Metal 工具链编译
           xcodebuild -downloadComponent MetalToolchain
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustc --version
+          # Nova 的 GPT-2 插件（ggml）用 CMake 编：虚拟机一般自带，没有就装
+          command -v cmake >/dev/null || brew install cmake
+          cmake --version | head -1
 
       - name: 打包
         run: ./scripts/make-installer.sh

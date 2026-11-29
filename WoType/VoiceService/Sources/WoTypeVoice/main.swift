@@ -1,4 +1,4 @@
-// WoType Voice：语音识别、润色的小程序（docs/10 第 5 节）。模型只在这个进程里，输入法进程不载入。
+// WoType Voice：语音识别、润色的小程序。模型只在这个进程里，输入法进程不载入。
 //
 //   wotype-voice worker <识别模型目录>                                  输入法拉起它，标准输入输出一行一条 JSON（Worker.swift）
 //   wotype-voice transcribe <模型目录> <音频.wav>... [--context 热词]   识别，打印结果、耗时和内存（调试用）

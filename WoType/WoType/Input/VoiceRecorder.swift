@@ -6,7 +6,7 @@
 //  和 Arion 的录音（infrastructure/audio/capture.go：F32、单声道、16 kHz、20 ms 一帧）给出的一样。
 //  Arion 用 miniaudio，WoType 用 AVAudioEngine：
 //  - 输入法激活时先建好 AVAudioEngine 并 prepare()（不会亮麦克风指示灯），按键时只 start()：
-//    阶段 0 量过，每次按键才新建要 100~160 ms，开头的字会丢（docs/10 第 13 节）；
+//    阶段 0 量过，每次按键才新建要 100~160 ms，开头的字会丢；
 //  - 麦克风多半是 48 kHz，用 AVAudioConverter 转成 16 kHz（带抗混叠）；
 //  - 设置里选的输入设备（没选或拔掉了用系统默认），和软件增益（照 Arion application/gain.go：
 //    -6 到 +12 dB，只放大 WoType 录到的声音，不改系统的输入音量）。

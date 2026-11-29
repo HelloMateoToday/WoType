@@ -1,5 +1,5 @@
 // swift-tools-version:6.2
-// WoType Voice：语音识别的小程序（docs/10-语音输入开发报告.md）。
+// WoType Voice：语音识别的小程序。
 // 模型只在这个进程里载入，输入法进程不碰；闲置一段时间自己退出。
 import PackageDescription
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 下载随 App 打包的水杉词库和逐键小模型，放进 data/msime/resources/（docs/12）。
+# 下载随 App 打包的水杉词库和逐键小模型，放进 data/msime/resources/。
 #
 #   scripts/fetch-msime-data.sh
 #

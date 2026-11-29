@@ -2,8 +2,8 @@
 //  Installer.swift
 //  WoType 安装器
 //
-//  安装、卸载真正做的事。安装和 scripts/install-dev.sh 的步骤一样（docs/19）：
-//  结束旧进程 → 原地覆盖到 ~/Library/Input Methods → 检查签名 → 注册。不启用、不切换：加进输入法列表由用户照着教程在系统设置里做（docs/19）。
+//  安装、卸载真正做的事。安装和 scripts/install-dev.sh 的步骤一样：
+//  结束旧进程 → 原地覆盖到 ~/Library/Input Methods → 检查签名 → 注册。不启用、不切换：加进输入法列表由用户照着教程在系统设置里做。
 //  费时的几步标 @concurrent，在后台做；界面在 InstallerWindowController。
 //
 
@@ -49,7 +49,7 @@ nonisolated enum Installer {
         destination.appendingPathComponent("Contents/MacOS/WoType")
     }
 
-    /// WoType 的新手引导弹过没有（docs/18，UserDefaults 的 onboardingShown）。弹过的话装好后不会再弹
+    /// WoType 的新手引导弹过没有（UserDefaults 的 onboardingShown）。弹过的话装好后不会再弹
     static var onboardingShown: Bool {
         UserDefaults(suiteName: bundleID)?.bool(forKey: "onboardingShown") ?? false
     }
@@ -171,7 +171,7 @@ nonisolated enum Installer {
         if status != errSecSuccess { throw InstallError.badSignature(status) }
     }
 
-    /// 打开 WoType 的新手引导当使用教程（docs/19）：WoType 在跑就发通知请它打开，没在跑就带 --show-onboarding 正常启动它。
+    /// 打开 WoType 的新手引导当使用教程：WoType 在跑就发通知请它打开，没在跑就带 --show-onboarding 正常启动它。
     /// 引导要在输入法进程里，用户才能边看边用 WoType：单独运行的引导（--onboarding）和输入法是同一个 App，
     /// 开着时系统不再启动输入法，WoType 就打不出字（2026-11-13 实测）
     static func showOnboarding() async {
@@ -226,7 +226,7 @@ nonisolated enum Installer {
 
     // MARK: - 卸载
 
-    /// 卸载最后删 App（等用户在系统设置里移除以后再删，docs/19）：这期间系统可能又把 WoType 拉起来了，先结束再删
+    /// 卸载最后删 App（等用户在系统设置里移除以后再删）：这期间系统可能又把 WoType 拉起来了，先结束再删
     static func removeAppNow() throws {
         run("/usr/bin/pkill", ["-KILL", "-f", NSRegularExpression.escapedPattern(for: destination.path + "/Contents/MacOS/")])
         try FileManager.default.removeItem(at: destination)

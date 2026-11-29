@@ -2,7 +2,7 @@
 //  WanxiangSession.swift
 //  WoType
 //
-//  万象引擎的输入会话（engine/core/src/session.rs）的 Swift 包装，docs/15。只在主线程用。
+//  万象引擎的输入会话（engine/core/src/session.rs）的 Swift 包装。只在主线程用。
 //  交互逻辑都在 Rust 里；这里只负责把按键交进去、把 JSON 快照解出来转成 Snapshot。
 //  2026-11-12 从 76a9241 的 Session.swift 取回。
 //

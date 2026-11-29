@@ -1,0 +1,151 @@
+# Rime schema
+# encoding: utf-8
+#
+# 自然码双拼整句输入。辅助码用大写：niRE 是「你」，nire 是「ni re」两个音节。
+# 也可以先按反引号再打小写：ni`re 和 niRE 一样（lua/nova_aux_keys.lua）。
+# 词库和语法模型来自万象拼音（CC-BY-4.0，https://github.com/amzxyz/rime-wanxiang）：
+# zrm-fuzhu 词库由 scripts/wanxiang/setup-wanxiang.sh 转成 `音节;辅助码` 编码的 nova_wx，外加一张简拼表 nova_wx_jp。
+# 1898 句评测（.scratch/bench）里，整句正确率比墨奇词库＋八股文模型高约 15 个百分点。
+
+schema:
+  schema_id: nova
+  name: Nova
+  version: "1"
+  description: 自然码双拼整句，大写字母输入两分辅助码。
+
+switches:
+  - name: ascii_mode
+    states: [中文, 英文]
+  - name: full_shape
+    states: [半角, 全角]
+  - name: ascii_punct
+    states: [。，, ．，]
+  # 输入方式。内部始终是自然码双拼：全拼和别家双拼都在 lua/nova_quanpin.lua 换成自然码，其余照双拼工作。
+  - options: [zrm, flypy, mspy, sogou, quanpin]
+    states: [自然码, 小鹤, 微软, 搜狗, 全拼]
+
+engine:
+  processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    # 反引号加两个小写字母等于大写辅助码：ni`re 就是 niRE。
+    - lua_processor@*nova_aux_keys
+    - lua_processor@*nova_quanpin
+    # WoType：不用 Nova 的词块面板，词块按键（数字改块、[ ]、Tab 逐块）不要，数字、空格、方向键交给 selector、navigator。
+    # 词块树照样由 nova_sentences 写，给 GPT-2 插件用。nova_quanpin 仍会 require 这个文件里的函数。
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - script_translator
+    # 日期时间（orq、osj、oxq）、符号表（ofh、osx）和自定义短语（用户目录下的 nova_phrases.txt）。
+    - lua_translator@*nova_phrases
+  filters:
+    - lua_filter@*nova_sentences
+    # 用 GPT-2 决定哪些块标橙、第一备选是什么，见 nova-lm/nova_lm.cc。插件或模型缺失时原样放行。
+    - nova_lm_filter
+    # WoType：去掉给 GPT-2 打分用的那几条整句（lua/wotype_nova_filter.lua）
+    - lua_filter@*wotype_nova_filter
+    # WoType：英文候选，照微信输入法排（lua/wotype_english.lua）
+    - lua_filter@*wotype_english
+    - uniquifier
+
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
+  # 大写不能开头：没有音节时按 Shift 打字母直接出英文。
+  initials: abcdefghijklmnopqrstuvwxyz
+  delimiter: " '"
+  # WoType：规则挪到 nova_algebra.yaml 的 base 组（原样），模糊音也在那里分组；WoType 按设置在
+  # nova.custom.yaml 里把要开的模糊音组排在 base 前面（照万象的 wanxiang_algebra）。
+  algebra:
+    __patch:
+      - nova_algebra:/base
+
+translator:
+  dictionary: nova_wx
+  prism: nova
+  user_dict: nova
+  contextual_suggestions: true
+  max_homophones: 7
+  spelling_hints: 0
+
+# WoType：nova_sentences.lua 查词用的翻译器（上游用的就是 translator），不带用户词库。librime 给每个带用户词库的翻译器都接一份删词事件，
+# 带着的话 ⇧⌫ 删一次处理两遍：第一遍删掉要删的、刷新候选，第二遍删掉刷新后排在同一位置的那个。
+# 学到的词照样影响首选：首选整句和候选列表来自上面的 translator；这里只少了 Nova 另补的几条整句里的学到的词。
+nova_query:
+  __include: /translator
+  enable_user_dict: false
+
+key_binder:
+  import_preset: default
+
+# 用 symbols 而不是 default：多了 /fh、/sx 这类符号表（打 / 加字母），
+# 用户在 symbols.custom.yaml 里对标点的改动也会生效。
+punctuator:
+  import_preset: symbols
+
+# 不继承 default 的 uppercase 规则：它不锚定开头，会把音节后的大写字母切成英文段。
+# 邮箱和网址整段原样上屏，不当拼音解码。网址只认 www. 和 http: 这类开头：
+# default 里的「字母.字母」规则会把句号后面接着打的字也算进去。
+recognizer:
+  patterns:
+    punct: '^/([0-9]0?|[A-Za-z]+)$'
+    uppercase: "^[A-Z][-_+.'0-9A-Za-z]*$"
+    email: "^[A-Za-z][-_.0-9A-Za-z]*@.*$"
+    url: "^(www[.]|https?:|ftp[.:]|mailto:|file:).*$"
+    # 日期 orq、时间 osj、星期 oxq，见 lua/nova_phrases.lua。or、os、ox 在自然码里不是音节。
+    date: "^o(rq|sj|xq)$"
+
+
+# 每个词的罚项，和 log 词频同一量纲。100 句测试里 20 最好（0 时会拆成很多单字）。
+nova_sentences:
+  word_penalty: 20
+
+# 输入框里只留一个全角空格占位：按键和整句都在面板里，面板只有字母行和词块行两层。
+style:
+  inline_candidate: false
+  # 在词和备选下面显示词频比例。改完要重新部署。
+  show_share: false
+
+nova_tree:
+  enabled: true
+  debug: false
+
+# GPT-2 标橙插件（nova-lm/）。模型和字表由 scripts/install-nova.sh 复制到用户目录的 nova_lm/。
+# tau：块的份额低于它就标橙。26 个领域评测里，0.075 时标橙块 90% 确实写错。
+# repick：GPT-2 认为某块另一种写法份额更大、而现在这种写法的份额低于 repick_tau 时，直接换成那种写法
+# （冻结的块和用户选过的块不换）。默认开，不多花时间（用的是标橙已经算好的分数）。逐键评测里整句全对
+# 从 57.4% 升到 77.3%，但剩下的错很少再标橙：写错又没有橙色提示的句子从 9.9% 升到 20.0%。
+# 想多看到橙色提示就改成 false。
+nova_lm:
+  enabled: true
+  repick: true
+  repick_tau: 0.2
+  model: nova_lm/gpt2.gguf
+  charmap: nova_lm/charmap.tsv
+  # 多音字每个读音的占比。占比不到文件首行 rare_share 的是冷僻读音（从 zòng、能 nài），重选不换成它们；
+  # 其余读音按 reading_weight × ln(占比) 加进 GPT-2 的句子分，见 nova_lm.cc 的 score()。
+  # 6486 句全集：reading_weight 0 → 0.5，整句全对 5042 → 5057（改好 31、改坏 16）。
+  rare: nova_rare.txt
+  reading_weight: 0.5
+  tau: 0.075
+  sentences: 5
+  # GPT-2 按码逐字 beam 的宽度，也是 beam 拿去打分的整句数。5 → 20：6486 句逐键评测整句全对
+  # 80.5% → 82.2%（改好 150、改坏 43），标橙块确实写错的比例 80% → 88%，每键耗时不变。
+  # 40 时前缀树接近 2048 个节点的上限，满了就清空重算。
+  beam: 20
+  threads: 4
+  context: 30
+  # 人名、地名合成一个词块，只改分块不改字，见 nova-lm/README.md。模型里没有标注头时自动不做。
+  # 6486 句逐键评测：人名整个成一块 57.2% → 70.3%，整句全对 5328 → 5329；每键平均多 0.57 ms。
+  entity: true

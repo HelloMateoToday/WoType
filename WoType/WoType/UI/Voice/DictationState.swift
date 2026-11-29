@@ -49,7 +49,7 @@ struct DictationState {
     /// 键帽上的字
     var keyLegend = "fn"
     /// 云端润色失败、改用本机整理的文字时的提示（结果之后显示，Arion 的 PolishNote）；
-    /// 云端识别失败、改用本机识别时也用它（docs/21）
+    /// 云端识别失败、改用本机识别时也用它
     var polishNote: Notice?
 
     static let levelHistory = 48

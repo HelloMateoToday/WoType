@@ -18,7 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 输入法是 LSBackgroundOnly，系统会把它当后台程序降优先级（App Nap、排到能效核）：
-    /// 实测同样的按键处理慢 7 倍（docs/12）。整个进程声明为延迟敏感的用户活动，一直持有
+    /// 实测同样的按键处理慢 7 倍。整个进程声明为延迟敏感的用户活动，一直持有
     /// （水杉每键中位数 5.1 → 3.9 ms；改主线程 QoS 试过，没有效果）
     private var latencyActivity: NSObjectProtocol?
 
@@ -33,16 +33,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "响应按键")
         setupMainMenu()
         Log.app.info("WoType \(Bundle.main.shortVersion, privacy: .public) 启动")
-        // 水杉在后台准备（校验词库、回放学习记录，几十毫秒），好了以前按键交给应用（docs/12）。
+        // 水杉在后台准备（校验词库、回放学习记录，几十毫秒），好了以前按键交给应用。
         // 准备好后查大模型、同步自定义词；设置里开了「自动更新词库」才去查新词库
+        NovaData.fallBackIfMissing()
         PinyinEngines.current.prepare()
         // 钥匙串里的云端密钥搬进本机文件（以后不读钥匙串）；老版本的云端设置（每个服务商一个）换成模型列表
         CloudPolish.shared.moveFromKeychain()
         CloudPolish.shared.migrate()
         // 划词翻译「翻译并显示」的全局热键（只在 WoType 是当前输入法时注册）
         SelectionTranslation.shared.start()
-        // 第一次装好：启动后弹出新手引导，只弹这一次（不管最后点没点「完成」，docs/18）。
-        // 安装器的「开始使用」带 --show-onboarding 启动，也弹（docs/19）
+        // 第一次装好：启动后弹出新手引导，只弹这一次（不管最后点没点「完成」）。
+        // 安装器的「开始使用」带 --show-onboarding 启动，也弹
         if !OnboardingWindowController.wasShown || CommandLine.arguments.contains("--show-onboarding") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { OnboardingWindowController.shared.open() }
         }

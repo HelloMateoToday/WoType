@@ -424,7 +424,7 @@ final class CloudPolish {
         }
     }
 
-    /// 流式对话（翻译窗口的 AI 翻译源，docs/16 第二期，照 Easydict 的 StreamService）：每收到一段新文字，
+    /// 流式对话（翻译窗口的 AI 翻译源，照 Easydict 的 StreamService）：每收到一段新文字，
     /// 把到目前为止的全文交给 onText（在后台线程调），结束返回全文。推理参数的处理和 complete 一样
     /// （不认、关不掉时换一档再发）：出错的状态码在收到任何文字之前就知道，换一档重发不会重复显示。
     /// 被截断（max_tokens）的照样返回已经生成的文字；被内容过滤拦下又一个字没有的算拒绝

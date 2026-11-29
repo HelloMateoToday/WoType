@@ -266,7 +266,7 @@ final class VoiceController {
         } catch {
             guard self.session == session, state == .finalizing else { return }
             Log.input.error("识别失败：\(error.localizedDescription, privacy: .public)")
-            // 云端识别失败：本机模型在的话，用留着的整段录音在本机重新识别（docs/21）
+            // 云端识别失败：本机模型在的话，用留着的整段录音在本机重新识别
             guard let recording = recognizer.recording, VoiceService.modelReady else {
                 let hint = recognizer.recording == nil ? error.localizedDescription
                     : error.localizedDescription + "。可以在设置 › 语音输入里改用本机识别"
@@ -331,7 +331,7 @@ final class VoiceController {
     }
 
     /// 第一行草稿出来以后再预热润色模型（载入模型、把提示词算进缓存）。和开始说话同时做的话，
-    /// 辅助进程刚启动时会和识别抢 GPU，第一行草稿从 1.3 秒推迟到 3 秒（docs/10）。
+    /// 辅助进程刚启动时会和识别抢 GPU，第一行草稿从 1.3 秒推迟到 3 秒。
     /// 辅助进程开着时提示词已经缓存了，预热什么都不做。
     private func preparePolish() {
         if let translating {

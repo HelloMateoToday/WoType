@@ -10,7 +10,7 @@ import AppKit
 import Foundation
 import os
 
-/// 语音键：按住说话，或点一下开始。都是单个修饰键，由输入法自己接（docs/10 4.1）。
+/// 语音键：按住说话，或点一下开始。都是单个修饰键，由输入法自己接。
 nonisolated enum VoiceKey: String, Codable, CaseIterable {
     case fn
     case rightOption
@@ -59,7 +59,7 @@ nonisolated enum Skin: String, Codable, CaseIterable {
     }
 }
 
-/// 翻译并显示的窗口出现在哪（docs/16，照 Easydict 的 EZShowWindowPosition）。
+/// 翻译并显示的窗口出现在哪（照 Easydict 的 EZShowWindowPosition）。
 nonisolated enum TranslationWindowPosition: String, Codable, CaseIterable {
     /// 鼠标所在屏幕的右侧、上下居中
     case right
@@ -105,8 +105,7 @@ nonisolated enum TranslationLanguage: String, Codable, CaseIterable {
     }
 }
 
-/// 模糊音规则（设置面板里的一个开关）。两个引擎各有一套（docs/15）：水杉支持 11 条（MsimeSettings.fuzzyRuleNames
-/// 换成水杉的名字），万象 10 条（万象方案 wanxiang_algebra.yaml 自带的 10 组，RimeCustom 换成它的名字，docs/22）。
+/// 模糊音规则（设置面板里的一个开关）。每个引擎支持哪些在它的声明里（EngineInfo.fuzzyGroups）。
 nonisolated struct FuzzyRule: Equatable {
     let id: String
     /// 面板里显示的样子：z = zh。
@@ -115,23 +114,6 @@ nonisolated struct FuzzyRule: Equatable {
     enum Group: String, CaseIterable {
         case initial = "声母"
         case final = "韵母"
-    }
-
-    static let groups: [(Group, [FuzzyRule])] = [
-        // 水杉支持的 11 条（client-core 的 FuzzyPinyinRule）
-        (.initial, ["z=zh", "c=ch", "s=sh", "h=f", "n=l", "r=l"].map(FuzzyRule.init)),
-        (.final, ["an=ang", "en=eng", "in=ing", "ian=iang", "uan=uang"].map(FuzzyRule.init)),
-    ]
-
-    /// 万象的 10 条：万象方案自带的模糊音（2026-11-15 前是旧引擎的 18 条，万象没有的 8 条去掉了）
-    static let wanxiangGroups: [(Group, [FuzzyRule])] = [
-        (.initial, ["z=zh", "c=ch", "s=sh", "g=k", "h=f", "n=l", "r=l", "r=y"].map(FuzzyRule.init)),
-        (.final, ["en=eng", "in=ing"].map(FuzzyRule.init)),
-    ]
-
-    /// 这个引擎的规则（按设置面板分组）。
-    static func groups(for engine: String) -> [(Group, [FuzzyRule])] {
-        engine == "wanxiang" ? wanxiangGroups : groups
     }
 
     /// 面板里的一对例字：开了这条，这两个字的拼音当成一样的。
@@ -148,20 +130,17 @@ nonisolated struct FuzzyRule: Equatable {
         "un=ong": "顿 · 动", "un=iong": "群 · 穷", "hui=fei": "会 · 费", "huang=wang": "黄 · 王",
     ]
 
-    static var all: [FuzzyRule] { groups.flatMap(\.1) }
-    static var wanxiangAll: [FuzzyRule] { wanxiangGroups.flatMap(\.1) }
-
     /// 默认开的几条：平翘舌和前后鼻音。
     static let defaults = ["z=zh", "c=ch", "s=sh", "an=ang", "en=eng", "in=ing", "ian=iang", "uan=uang"]
 
-    private init(_ id: String) { self.id = id }
+    init(_ id: String) { self.id = id }
 }
 
 nonisolated struct Config: Codable, Equatable {
     /// 候选窗皮肤，默认微信
     var skin = Skin.wechat
-    /// 拼音引擎：msime 水杉（默认），wanxiang 万象（docs/15）。PinyinEngines.current 按它选
-    var pinyinEngine = "msime"
+    /// 拼音引擎的 id（EngineCatalog）。PinyinEngines.current 按它选
+    var pinyinEngine = EngineCatalog.defaultID
     /// 候选窗最上面再显示一遍正在打的拼音（输入框里不显示拼音的应用靠它）。
     var showPinyinInPanel = true
     var emojiSuggest = true
@@ -187,7 +166,7 @@ nonisolated struct Config: Codable, Equatable {
     var translationTarget = "en"
     /// 用哪家翻：auto 是几家轮着用、失败换下一家；别的是 FreeTranslate 的 provider id，只用这一家
     var translationEngine = "auto"
-    /// 划词翻译（docs/16，快捷键存在 KeyboardShortcuts 自己的 UserDefaults 里）：两个功能分开开关，默认都关。
+    /// 划词翻译（快捷键存在 KeyboardShortcuts 自己的 UserDefaults 里）：两个功能分开开关，默认都关。
     /// 翻译并替换（⌃⌥I）：输入框里选中的（没选中是整个输入框）换成译文
     var selectionReplace = false
     /// 翻译并显示（⌃⌥T）：任何地方选中的文字（网页也行），译文显示在翻译窗口里
@@ -210,22 +189,18 @@ nonisolated struct Config: Codable, Equatable {
     var selectionEngine = "auto"
     /// AI 翻译选的云端模型（selectionEngine 是 ai.cloud 时用）
     var selectionCloudModel: String?
-    /// 开着的模糊音规则（按设置面板的顺序）；空表示不用模糊音。
-    var fuzzyRules: [String] = []
-    /// 万象的模糊音规则，和水杉的分开存（docs/15）
-    var wanxiangFuzzyRules: [String] = []
+    /// 每个拼音引擎自己的设置（模糊音、纠错、自动更新词库），键是引擎 id。没存过的用引擎声明里的默认值
+    var engines: [String: EngineSettings] = [:]
 
-    /// 当前引擎的模糊音规则（设置面板改的是这份）
-    static func fuzzyRulesKey(for engine: String) -> WritableKeyPath<Config, [String]> {
-        engine == "wanxiang" ? \.wanxiangFuzzyRules : \.fuzzyRules
+    func engineSettings(_ id: String) -> EngineSettings {
+        engines[id] ?? EngineCatalog.info(id).defaults
     }
-    var typoCorrection = true
-    /// 万象的按错键纠正（librime 的 translator/enable_correction）。默认关：开了整句首选掉 6～7 个点、每键慢一倍（docs/22）
-    var wanxiangTypoCorrection = false
-    /// 每天检查一次水杉的词库，有新版自动下载更新（MsimeHost.refreshLexicon）。默认关：要用户自己点更新。
-    var autoUpdateLexicon = false
-    /// 每天检查一次万象的词库，有新版自动下载更新（RimeLexiconUpdater）。默认关
-    var wanxiangAutoUpdateLexicon = false
+
+    /// 当前引擎的设置（设置面板改的是这份：\Config.currentEngine.typoCorrection 这样当开关的键）
+    var currentEngine: EngineSettings {
+        get { engineSettings(pinyinEngine) }
+        set { engines[pinyinEngine] = newValue }
+    }
     var shuangpin = false
     var traditional = false
     /// 整句模型：none 不用，small 逐键重排的小模型（随 App），large 再加停顿后重排的大模型（要下载 24 MB），
@@ -273,7 +248,7 @@ nonisolated struct Config: Codable, Equatable {
     var voiceTranslateCloudModel: String?
     /// 必要时允许推理（Arion 的 CloudReasoning，默认关）
     var voiceCloudReasoning = false
-    /// 识别方式：本机，或体验渠道（docs/21）
+    /// 识别方式：本机，或体验渠道
     var voiceRecognizer = VoiceRecognizer.local
     /// 看过说明、同意用的体验渠道（TrialChannel 的 rawValue）：第一次选时弹一次说明
     var voiceTrialAccepted: [String] = []
@@ -315,25 +290,20 @@ nonisolated struct Config: Codable, Equatable {
         // 本机模型那一项删掉了（2026-11-12）：选着它的改回「自动」
         if selectionEngine == "ai.local" { selectionEngine = d.selectionEngine }
         selectionCloudModel = try c.decodeIfPresent(String.self, forKey: .selectionCloudModel)
-        if let rules = try? c.decodeIfPresent([String].self, forKey: .fuzzyRules) {
-            let known = Set(FuzzyRule.all.map(\.id))
-            fuzzyRules = rules.filter(known.contains)
-        } else if try c.decodeIfPresent(Bool.self, forKey: .fuzzy) == true {
-            // 老版本只有一个总开关：开着的换成默认那几条
-            fuzzyRules = FuzzyRule.defaults
+        // 每个引擎的设置：不认识的引擎去掉，模糊音只留这个引擎支持的
+        let stored = (try? c.decodeIfPresent([String: EngineSettings].self, forKey: .engines)) ?? [:]
+        engines = stored.filter { EngineCatalog.known($0.key) }.mapValues { $0 }
+        for (id, var settings) in engines {
+            let known = Set(EngineCatalog.info(id).fuzzyRuleIDs)
+            settings.fuzzyRules = settings.fuzzyRules.filter(known.contains)
+            engines[id] = settings
         }
-        if let rules = try? c.decodeIfPresent([String].self, forKey: .wanxiangFuzzyRules) {
-            wanxiangFuzzyRules = rules.filter(Set(FuzzyRule.wanxiangAll.map(\.id)).contains)
-        }
-        wanxiangAutoUpdateLexicon = try c.decodeIfPresent(Bool.self, forKey: .wanxiangAutoUpdateLexicon)
-            ?? d.wanxiangAutoUpdateLexicon
-        typoCorrection = try c.decodeIfPresent(Bool.self, forKey: .typoCorrection) ?? d.typoCorrection
-        wanxiangTypoCorrection = try c.decodeIfPresent(Bool.self, forKey: .wanxiangTypoCorrection) ?? d.wanxiangTypoCorrection
-        autoUpdateLexicon = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateLexicon) ?? d.autoUpdateLexicon
         shuangpin = try c.decodeIfPresent(Bool.self, forKey: .shuangpin) ?? d.shuangpin
         traditional = try c.decodeIfPresent(Bool.self, forKey: .traditional) ?? d.traditional
         msimeModel = try c.decodeIfPresent(String.self, forKey: .msimeModel) ?? d.msimeModel
         pinyinEngine = try c.decodeIfPresent(String.self, forKey: .pinyinEngine) ?? d.pinyinEngine
+        // 不认识的引擎（去掉了的）换回默认的
+        if !EngineCatalog.known(pinyinEngine) { pinyinEngine = EngineCatalog.defaultID }
         shuangpinProfile = try c.decodeIfPresent(String.self, forKey: .shuangpinProfile) ?? d.shuangpinProfile
         voice = try c.decodeIfPresent(Bool.self, forKey: .voice) ?? d.voice
         // 换了存的键名：以前的 voiceKey 是语音还不能用时存下的默认值（右 ⌥），不算用户选的，用默认值
@@ -404,12 +374,7 @@ nonisolated struct Config: Codable, Equatable {
         try c.encode(selectionSmartDirection, forKey: .selectionSmartDirection)
         try c.encode(selectionEngine, forKey: .selectionEngine)
         try c.encodeIfPresent(selectionCloudModel, forKey: .selectionCloudModel)
-        try c.encode(fuzzyRules, forKey: .fuzzyRules)
-        try c.encode(wanxiangFuzzyRules, forKey: .wanxiangFuzzyRules)
-        try c.encode(wanxiangAutoUpdateLexicon, forKey: .wanxiangAutoUpdateLexicon)
-        try c.encode(typoCorrection, forKey: .typoCorrection)
-        try c.encode(wanxiangTypoCorrection, forKey: .wanxiangTypoCorrection)
-        try c.encode(autoUpdateLexicon, forKey: .autoUpdateLexicon)
+        try c.encode(engines, forKey: .engines)
         try c.encode(shuangpin, forKey: .shuangpin)
         try c.encode(traditional, forKey: .traditional)
         try c.encode(msimeModel, forKey: .msimeModel)
@@ -443,7 +408,7 @@ nonisolated struct Config: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case skin, showPinyinInPanel, emojiSuggest, asciiPunctAfterDigit, fuzzyRules, typoCorrection, shuangpin, traditional, voice
+        case skin, showPinyinInPanel, emojiSuggest, asciiPunctAfterDigit, shuangpin, traditional, voice
         case voiceKey = "voiceHotkey"
         case voiceSound, voiceInputDevice, voiceGain, voicePolish, voiceContextCursor, voiceContextScreen, voiceContextHistory, voiceSceneOverrides, voiceLearnEdits
         case voicePolishEngine, voiceTranslateKey, voicePreviousTranslateKey, voiceTranslateLanguage
@@ -455,10 +420,7 @@ nonisolated struct Config: Codable, Equatable {
         case selectionReplace, selectionShow, selectionWindowPosition, selectionWindowMaxHeight, selectionSourceOrder
         case selectionSourcesOn, selectionOpenEmpty
         case selectionTarget, selectionSmartDirection, selectionEngine, selectionCloudModel
-        case autoUpdateLexicon
-        case msimeModel, pinyinEngine, shuangpinProfile, wanxiangFuzzyRules, wanxiangAutoUpdateLexicon, wanxiangTypoCorrection
-        /// 老版本的模糊音总开关，只读不写。
-        case fuzzy
+        case msimeModel, pinyinEngine, shuangpinProfile, engines
     }
 }
 

@@ -2,7 +2,7 @@
 //  OnboardingModel.swift
 //  WoType
 //
-//  新手引导用到的状态，从各处收集成一个 OnboardingState（docs/18）。
+//  新手引导用到的状态，从各处收集成一个 OnboardingState。
 //  输入法启用、切换有系统通知；下载有各自的通知；辅助功能权限没有通知，引导窗口开着时每秒查一次
 //  （麦克风也一起查，在系统设置里改了不会通知过来）。
 //
@@ -44,11 +44,9 @@ final class OnboardingModel {
             (distributed, Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String)),
             (distributed, Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)),
             (local, Settings.didChange),
-            (local, MsimeHost.settledModelDidChange),
-            (local, WanxiangGrammarModel.didChange),
             (local, VoiceModels.didChange),
             (local, CloudSpeech.didChange),
-        ]
+        ] + EngineRegistry.notifications.map { (local, $0) }
         for (center, name) in names {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -58,8 +56,7 @@ final class OnboardingModel {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
-        MsimeHost.shared.refreshSettledModel()
-        WanxiangGrammarModel.shared.refresh()
+        EngineRegistry.frontends.forEach { $0.pageOpened() }
         VoiceModels.shared.refresh()
         refresh()
     }

@@ -2,7 +2,7 @@
 //  MsimeHost.swift
 //  WoType
 //
-//  水杉输入法的宿主层（msime_client_*，链在 libwotype_core.a 里，docs/12）。
+//  水杉输入法的宿主层（msime_client_*，链在 libwotype_core.a 里）。
 //  启动时在后台准备一次：校验随包的词库、在用户目录里建工作词库并回放学习记录，
 //  得到建会话用的配置（HostOptions）。之后每个输入框用它建一个 MsimeSession。
 //
@@ -80,10 +80,10 @@ nonisolated struct MsimeSettings: Equatable {
     var shuangpinProfile: String
 
     init(_ config: Config) {
-        fuzzyRules = config.fuzzyRules
+        fuzzyRules = config.engineSettings("msime").fuzzyRules
         shuangpin = config.shuangpin
         traditional = config.traditional
-        typoCorrection = config.typoCorrection
+        typoCorrection = config.engineSettings("msime").typoCorrection
         autoPair = config.autoPair
         asciiPunctAfterDigit = config.asciiPunctAfterDigit
         emojiSuggest = config.emojiSuggest
@@ -168,7 +168,7 @@ final class MsimeHost {
                     self.refreshSettledModel()
                     self.syncCustomWords(CustomWords.load())
                     self.syncQuickPhrases(QuickPhrases.load())
-                    self.refreshLexicon(command: Settings.shared.config.autoUpdateLexicon ? "automatic" : "status")
+                    self.refreshLexicon(command: Settings.shared.config.engineSettings("msime").autoUpdateLexicon ? "automatic" : "status")
                 case .failure(let error):
                     Log.app.error("水杉引擎准备失败：\(String(describing: error), privacy: .public)")
                 }

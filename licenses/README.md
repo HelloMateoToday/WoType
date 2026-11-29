@@ -29,7 +29,7 @@ Creative Commons Attribution 4.0 International 全文（取自 rime-wanxiang 仓
 
 ## easydict/
 
-划词翻译的翻译窗口（`UI/TranslationWindow*.swift`，docs/16）照 tisfeng/Easydict 的查询窗口做的界面
+划词翻译的翻译窗口（`UI/TranslationWindow*.swift`）照 tisfeng/Easydict 的查询窗口做的界面
 （布局、尺寸、配色参考它的 EZQueryView、EZResultView 和 NSColor+MyColors），标题栏的图钉图片
 （`Assets.xcassets/Titlebar`）取自它的 `Easydict/App/Assets.xcassets/titlebar/new_pin_*`。
 Easydict 是 GPL-3.0，`Easydict-GPL-3.0.txt` 是它仓库 LICENSE 的原文（`b86e3964`，2026-11-17）。

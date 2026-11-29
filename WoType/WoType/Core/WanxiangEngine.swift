@@ -2,7 +2,7 @@
 //  WanxiangEngine.swift
 //  WoType
 //
-//  万象拼音引擎（engine/core 的 wotype_engine_*，docs/15）的 Swift 包装：词库、语法模型、用户数据。
+//  万象拼音引擎（engine/core 的 wotype_engine_*）的 Swift 包装：词库、语法模型、用户数据。
 //  全进程一份，只在主线程用；载入在后台线程做。2026-11-11 删掉、11-12 从 76a9241 的 Engine.swift 取回，
 //  会话见 WanxiangSession.swift。
 //
@@ -32,7 +32,7 @@ final class WanxiangEngine {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// 万象自己的用户数据：学到的词、输入习惯、语法模型、在线更新的词库（docs/15）。
+    /// 万象自己的用户数据：学到的词、输入习惯、语法模型、在线更新的词库。
     /// 换水杉之前这些直接放在 Application Support/WoType/ 下，第一次载入时挪进来（moveLegacyData）
     nonisolated static var dataDirectory: URL {
         let url = Paths.userData.appendingPathComponent("wanxiang", isDirectory: true)
@@ -135,7 +135,7 @@ final class WanxiangEngine {
         appliedSettings = nil
     }
 
-    /// 要用的语法模型：设置里开着、文件也有效才用（默认关，docs/15）
+    /// 要用的语法模型：设置里开着、文件也有效才用（默认关）
     private static var wantedGrammar: URL? {
         moveLegacyData()
         guard Settings.shared.config.wanxiangGrammar, WanxiangGrammarModel.isValid(WanxiangGrammarModel.fileURL) else {

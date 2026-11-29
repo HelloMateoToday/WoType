@@ -1,6 +1,6 @@
 /*
  * WoType Rust 核心的 C ABI：万象拼音引擎（wotype_engine_* / wotype_session_*）、按键码、语音润色规则。
- * 水杉的宿主层链在同一个静态库里，接口见 msime_client.h（docs/12）。两个拼音引擎可以切换（docs/15）。
+ * 水杉的宿主层链在同一个静态库里，接口见 msime_client.h。两个拼音引擎可以切换。
  *
  * 生命周期：
  * - wotype_engine_new 成功返回句柄，必须用 wotype_engine_free 释放；

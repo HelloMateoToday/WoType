@@ -1,0 +1,6 @@
+# 这次打包带哪几个拼音引擎：一行一个引擎 id，# 开头的是注释。
+# 每个引擎的打包步骤在 scripts/engines/<id>/engine.sh；App 只显示打包了的引擎（EngineCatalog 读 App 包里的这份）。
+# 去掉一个引擎：删掉它这一行。水杉（msime）是默认引擎，要留着。
+msime
+wanxiang
+nova

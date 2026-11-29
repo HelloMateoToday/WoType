@@ -1,0 +1,98 @@
+# WoType：Nova 的拼写规则。base 是上游 nova.schema.yaml 的 speller/algebra 原样挪过来的，
+# fuzzy_* 是 WoType 加的模糊音。Rime 里的编码是 Nova 的「自然码双拼;辅助码」（全拼也先换成自然码，
+# lua/nova_quanpin.lua），所以模糊音写在双拼编码上：每个音节两个键，第一个是声母键（zh ch sh 是 v i u），
+# 第二个是韵母键。nova.custom.yaml 里要开的组排在 base 前面，先派生出模糊的编码，再照 base 加简拼和辅助码。
+# 没有声母的音节（an ang en eng）写成两个字母（an ah en eg）；[b-df-np-z] 是除了 a e o 的键（i u 是 ch sh 的声母键）。
+
+base:
+  __append:
+    # 全拼的简拼：只打声母的音节写成「声母键 + V」两个字符（nh 是 nVhV），位宽和别的音节一样。
+    # 大写 V 不会和辅助码混：辅助码前面一定是两个小写字母。z/c/s 也能对到 zh/ch/sh（双拼里 zh/ch/sh 的声母键是 v/i/u）。
+    # 只有全拼开关（nova_quanpin.lua）会打出这种编码。
+    #
+    # 简拼只查简拼表（nova_wx_jp，音节写成 ni~，不带辅助码，由 wx2nova.py 生成），不查主词典：
+    # 主词典的音节带着辅助码，n 要展开成一千多个音节，连打几个简拼每键要上百毫秒；简拼表里只有二十来个。
+    # 第 5 条让没缩写的音节也能对上简拼表，这样一个词里可以混着打（zhonggr 中国人）。
+    # 这几条都用 abbrev：整串输入不含简拼时，librime 会丢掉所有 abbrev 得来的对应
+    # （Syllabifier::BuildSyllableGraph），所以双拼模式下简拼表等于不存在，候选和造句都不受影响。
+    - abbrev/^([a-z])[a-z]~$/$1V/
+    - abbrev/^v[a-z]~$/zV/
+    - abbrev/^i[a-z]~$/cV/
+    - abbrev/^u[a-z]~$/sV/
+    - abbrev/^([a-z][a-z])~$/$1/
+    - erase/^[a-z][a-z]~$/
+    - derive/^(.+);(\w)(\w)$/$1\u$2/
+    - derive/^(.+);(\w)(\w)$/$1\u$2\u$3/
+    - derive/^(.+);(\w)(\w)$/$1/
+    - erase/^(.+);(.+)$/
+
+# 模糊音（WoType 设置的 id → 组名：z=zh → fuzzy_z_zh）
+
+fuzzy_z_zh:
+  __append:
+    - derive/^z(.)/v$1/
+    - derive/^v(.)/z$1/
+
+fuzzy_c_ch:
+  __append:
+    - derive/^c(.)/i$1/
+    - derive/^i(.)/c$1/
+
+fuzzy_s_sh:
+  __append:
+    - derive/^s(.)/u$1/
+    - derive/^u(.)/s$1/
+
+fuzzy_g_k:
+  __append:
+    - derive/^g(.)/k$1/
+    - derive/^k(.)/g$1/
+
+fuzzy_h_f:
+  __append:
+    - derive/^h(.)/f$1/
+    - derive/^f(.)/h$1/
+
+fuzzy_n_l:
+  __append:
+    - derive/^n(.)/l$1/
+    - derive/^l(.)/n$1/
+
+fuzzy_r_l:
+  __append:
+    - derive/^r(.)/l$1/
+    - derive/^l(.)/r$1/
+
+fuzzy_r_y:
+  __append:
+    - derive/^r(.)/y$1/
+    - derive/^y(.)/r$1/
+
+fuzzy_an_ang:
+  __append:
+    - derive/^([b-df-np-z])j/$1h/
+    - derive/^([b-df-np-z])h/$1j/
+    - derive/^an(;.*|~)?$/ah$1/
+    - derive/^ah(;.*|~)?$/an$1/
+
+fuzzy_en_eng:
+  __append:
+    - derive/^([b-df-np-z])f/$1g/
+    - derive/^([b-df-np-z])g/$1f/
+    - derive/^en(;.*|~)?$/eg$1/
+    - derive/^eg(;.*|~)?$/en$1/
+
+fuzzy_in_ing:
+  __append:
+    - derive/^([bpmdtnljqxy])n/$1y/
+    - derive/^([bpmdtnljqxy])y/$1n/
+
+fuzzy_ian_iang:
+  __append:
+    - derive/^([nljqx])m/$1d/
+    - derive/^([nljqx])d/$1m/
+
+fuzzy_uan_uang:
+  __append:
+    - derive/^([gkhviu])r/$1d/
+    - derive/^([gkhviu])d/$1r/

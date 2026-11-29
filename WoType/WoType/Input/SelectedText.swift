@@ -2,7 +2,7 @@
 //  SelectedText.swift
 //  WoType
 //
-//  划词翻译「翻译并显示」用（docs/16）：读当前应用里选中的文字，不要求光标在输入框里（网页正文、PDF 也行）。
+//  划词翻译「翻译并显示」用：读当前应用里选中的文字，不要求光标在输入框里（网页正文、PDF 也行）。
 //  结果显示在翻译窗口里（TranslationWindow），不跟着选区走，所以不用找选区在屏幕上的位置。
 //  照 Easydict（SelectionWorkflow）：先问辅助功能，读不到再模拟 ⌘C。
 //  1. Chromium 系浏览器（Chrome、Edge、Arc…）：不碰辅助功能，直接 ⌘C。

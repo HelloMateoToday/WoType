@@ -1,7 +1,7 @@
-//! 旧的万象拼音引擎本体（docs/15），原来就写在 lib.rs 里。
+//! 旧的万象拼音引擎本体，原来就写在 lib.rs 里。
 //!
 //! 输入预处理 -> 音节图 -> 束搜索（词典 + 二元 LM） -> 特征/线性打分 -> 候选。
-//! 2026-11-15 起「万象」改用 librime（docs/22），这里只在 `--features wanxiang` 时编译，留着方便恢复。
+//! 2026-11-15 起「万象」改用 librime，这里只在 `--features wanxiang` 时编译，留着方便恢复。
 
 use crate::mixed::MixedWord;
 use std::collections::hash_map::Entry;
@@ -60,7 +60,7 @@ pub struct EngineConfig {
     /// 是否启用模糊音（z/zh、c/ch、s/sh、an/ang、en/eng、in/ing）。
     pub fuzzy: bool,
     /// 靠模糊音才对上的词，每个词扣多少分（自然对数）。原样对上的不扣。
-    /// 6 是用评测语料扫出来的（docs/05）：再小，正常拼对的句子会被模糊音组出来的句子抢首选。
+    /// 6 是用评测语料扫出来的：再小，正常拼对的句子会被模糊音组出来的句子抢首选。
     pub fuzzy_penalty: f64,
     /// 是否使用双拼（自然码方案）。
     pub shuangpin: bool,

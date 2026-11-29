@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 编译语音识别的小程序 WoType Voice（WoType/VoiceService），放进 App 包（docs/10 第 5 节）。
+# 编译语音识别的小程序 WoType Voice（WoType/VoiceService），放进 App 包。
 #
 #   scripts/build-voice.sh <App 包路径>
 #

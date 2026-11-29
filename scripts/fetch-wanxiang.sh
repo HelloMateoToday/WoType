@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 下载万象拼音官方发布的标准版方案（rime-wanxiang-base.zip），解到 data/rime/wanxiang/（docs/22）。
+# 下载万象拼音官方发布的标准版方案（rime-wanxiang-base.zip），解到 data/rime/wanxiang/。
 # 这是 librime 的共享数据目录：方案、词库、Lua 脚本都在里面，App 打包时拷进 Resources/Data/rime/。
 #
 #   scripts/fetch-wanxiang.sh
@@ -19,7 +19,7 @@ DEST=data/rime/wanxiang
 
 # 修补万象的 Lua（每次都跑，改过的不再改）：
 # auto_phrase.lua 在开着用户词库时另建一个 Memory 指向同一个 wanxiang 词库，librime 的 Memory 建好就接上删词事件，
-# 删一个候选会处理两遍：第二遍删掉删完后排第一的那个（2026-11-15 用 rime-probe 实测，见 docs/22）。
+# 删一个候选会处理两遍：第二遍删掉删完后排第一的那个（2026-11-15 用 rime-probe 实测）。
 # 它只拿这个 Memory 写词（学词靠自己接的上屏事件），断开 Memory 自带的连接就好。升级后对不上就报错，要重新看一遍
 patch_lua() {
   local file="$DEST/lua/wanxiang/auto_phrase.lua"
