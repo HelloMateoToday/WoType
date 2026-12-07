@@ -144,8 +144,9 @@ nonisolated struct VoiceContext: Sendable {
         return (before, after)
     }
 
-    /// 窗口里看得到的文字（accessibility.m 的 arion_accessibility_window）：从焦点所在的窗口往下走，
-    /// 只读看得到的文字控件和标签；文本框只读看得到的那段，不读整篇文档；密码框跳过。
+    /// 窗口里看得到的文字（accessibility.m 的 arion_accessibility_window）：
+    /// 优化为「焦点子树优先 + AXUIElementCopyMultipleAttributeValues 单次批量 IPC + 非正文角色剪枝」，
+    /// 避免在 Electron/浏览器等深大 DOM 窗口里发上万次串行 IPC 导致 1.5s 超时丢弃整份上下文。
     /// 要辅助功能权限；在后台线程调，最多 timeout 秒，超了就不要。
     static func windowText(timeout: TimeInterval = 1.5) -> String? {
         guard AXIsProcessTrusted() else { return nil }
@@ -155,10 +156,46 @@ nonisolated struct VoiceContext: Sendable {
         AXUIElementSetMessagingTimeout(system, 0.2)
         guard let focused = element(system, kAXFocusedUIElementAttribute) else { return nil }
         AXUIElementSetMessagingTimeout(focused, 0.05)
-        guard let window = element(focused, kAXWindowAttribute), let frame = frame(window) else { return nil }
+        guard let window = element(focused, kAXWindowAttribute), let windowFrame = frame(window) else { return nil }
+
+        // 先从焦点元素向上找 2~3 层找到当前编辑区/对话容器（通常仅 10~40 个节点），优先采集最相关文字
         var walk = Walk(deadline: deadline)
-        guard walk.collect(window, clip: frame, depth: 0) else { return nil }
+        let scope = focusedScope(from: focused, window: window, windowFrame: windowFrame)
+        if let scope, !CFEqual(scope, window) {
+            let scopeFrame = frame(scope).map { windowFrame.intersection($0) } ?? windowFrame
+            if !scopeFrame.isNull && !scopeFrame.isEmpty {
+                _ = walk.collect(scope, clip: scopeFrame, depth: 0)
+                // 焦点所在面板已经拿到足够上下文：直接返回，跳过整窗侧边栏/菜单/标签栏的数千节点
+                if walk.length >= Walk.sufficientFocusText {
+                    return walk.lines.isEmpty ? nil : walk.lines.joined(separator: "\n")
+                }
+                walk.skipElement = scope
+            }
+        }
+        guard walk.collect(window, clip: windowFrame, depth: 0) else {
+            return walk.lines.isEmpty ? nil : walk.lines.joined(separator: "\n")
+        }
         return walk.lines.isEmpty ? nil : walk.lines.joined(separator: "\n")
+    }
+
+    /// 从焦点元素向上回溯最多 3 层，找包含焦点且面积够大的正文容器（如编辑区、消息列表、网页区域）。
+    private static func focusedScope(from focused: AXUIElement, window: AXUIElement, windowFrame: CGRect) -> AXUIElement? {
+        var current = focused
+        var best: AXUIElement?
+        for _ in 0..<3 {
+            AXUIElementSetMessagingTimeout(current, 0.03)
+            guard let parent = element(current, kAXParentAttribute) else { break }
+            if CFEqual(parent, window) { break }
+            current = parent
+            if let rect = frame(current), rect.width >= 200, rect.height >= 120 {
+                best = current
+                let role = string(current, kAXRoleAttribute)
+                if role == "AXWebArea" || role == kAXScrollAreaRole || role == kAXSplitGroupRole {
+                    return current
+                }
+            }
+        }
+        return best
     }
 
     private struct Walk {
@@ -166,24 +203,72 @@ nonisolated struct VoiceContext: Sendable {
         var count = 0
         var length = 0
         var lines: [String] = []
+        var skipElement: AXUIElement?
 
         static let maxNodes = 4096
         static let maxDepth = 64
         static let maxText = 32768
+        /// 焦点子树采到这么多字（UTF-16）就够润色/同音词参考，不再扫整个应用窗口
+        static let sufficientFocusText = 120
 
-        /// 走完返回 true；超时、太深、太多返回 false（这次不要窗口文字）。
+        /// 一次 IPC 批量读取的 7 个基础属性（替代逐属性 6~8 次串行 Mach IPC）
+        static let batchAttributes: CFArray = [
+            kAXSubroleAttribute as CFString,
+            "AXHidden" as CFString,
+            kAXPositionAttribute as CFString,
+            kAXSizeAttribute as CFString,
+            kAXRoleAttribute as CFString,
+            kAXVisibleChildrenAttribute as CFString,
+            kAXChildrenAttribute as CFString,
+        ] as CFArray
+
+        /// 不含正文、无需递归子树的控件角色
+        static let prunedRoles: Set<String> = [
+            kAXToolbarRole, kAXMenuBarRole, kAXMenuBarItemRole, kAXMenuRole,
+            kAXScrollBarRole, kAXSplitterRole, kAXImageRole, kAXProgressIndicatorRole,
+            kAXBusyIndicatorRole, kAXValueIndicatorRole, kAXSliderRole, kAXRulerRole,
+            kAXMatteRole, kAXGrowAreaRole, "AXCloseButton", "AXMinimizeButton",
+            "AXZoomButton", "AXFullScreenButton",
+        ]
+
+        /// 走完返回 true；超时、太深、太多返回 false。
         mutating func collect(_ element: AXUIElement, clip: CGRect, depth: Int) -> Bool {
+            if let skip = skipElement, CFEqual(element, skip) { return true }
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0, depth <= Self.maxDepth else { return false }
             count += 1
             guard count <= Self.maxNodes else { return false }
             AXUIElementSetMessagingTimeout(element, Float(min(0.05, remaining)))
-            if VoiceContext.string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { return true }
-            if VoiceContext.value(element, "AXHidden") as? Bool == true { return true }
-            guard let frame = VoiceContext.frame(element) else { return true }
+
+            // 1 次批量 IPC 取回全部元数据 + 子节点
+            var valuesRef: CFArray?
+            let batchOK = AXUIElementCopyMultipleAttributeValues(element, Self.batchAttributes, [], &valuesRef) == .success
+            let values = batchOK ? (valuesRef as? [AnyObject]) : nil
+            func attr(_ i: Int) -> AnyObject? {
+                guard let values, i < values.count else { return nil }
+                let v = values[i]
+                // AXUIElementCopyMultipleAttributeValues 对缺失属性返回 AXValue(.axError)
+                if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { return nil }
+                return v
+            }
+
+            let subrole = batchOK ? (attr(0) as? String) : VoiceContext.string(element, kAXSubroleAttribute)
+            if subrole == kAXSecureTextFieldSubrole { return true }
+            let hidden = batchOK ? (attr(1) as? Bool) : (VoiceContext.value(element, "AXHidden") as? Bool)
+            if hidden == true { return true }
+            let role = batchOK ? (attr(4) as? String) : VoiceContext.string(element, kAXRoleAttribute)
+            if let role, Self.prunedRoles.contains(role) { return true }
+
+            let frame: CGRect?
+            if batchOK {
+                frame = VoiceContext.rect(position: attr(2), size: attr(3))
+            } else {
+                frame = VoiceContext.frame(element)
+            }
+            guard let frame else { return true }
             let visible = clip.intersection(frame)
             guard !visible.isNull, !visible.isEmpty else { return true }
-            let role = VoiceContext.string(element, kAXRoleAttribute)
+
             var text: String?
             if role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole {
                 if let rangeValue = VoiceContext.value(element, kAXVisibleCharacterRangeAttribute),
@@ -209,12 +294,33 @@ nonisolated struct VoiceContext: Sendable {
                 // 文字控件的内容不再从它的子节点重复读
                 return deadline.timeIntervalSinceNow > 0
             }
-            guard let children = VoiceContext.value(element, kAXChildrenAttribute) as? [AXUIElement] else { return true }
+            let children: [AXUIElement]?
+            if batchOK {
+                let visibleChildren = attr(5) as? [AXUIElement]
+                if let visibleChildren, !visibleChildren.isEmpty {
+                    children = visibleChildren
+                } else {
+                    children = attr(6) as? [AXUIElement]
+                }
+            } else {
+                children = VoiceContext.value(element, kAXChildrenAttribute) as? [AXUIElement]
+            }
+            guard let children else { return true }
             for child in children where !collect(child, clip: visible, depth: depth + 1) {
                 return false
             }
             return deadline.timeIntervalSinceNow > 0
         }
+    }
+
+    private static func rect(position p: AnyObject?, size s: AnyObject?) -> CGRect? {
+        guard let p, CFGetTypeID(p) == AXValueGetTypeID(),
+              let s, CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &point), AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+        let rect = CGRect(origin: point, size: size)
+        return rect.isEmpty ? nil : rect
     }
 
     private static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {

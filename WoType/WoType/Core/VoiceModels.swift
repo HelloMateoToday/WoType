@@ -129,6 +129,7 @@ final class VoiceModels {
     /// 不联网，看本机装没装好（设置页打开时调）。
     func refresh() {
         for spec in VoiceModelSpec.all where jobs[spec.id] == nil {
+            Self.invalidateCache(spec)
             set(spec, Self.localState(spec))
         }
     }
@@ -155,6 +156,7 @@ final class VoiceModels {
                 result = .failed(error.localizedDescription)
             }
             self?.jobs[spec.id] = nil
+            Self.invalidateCache(spec)
             // 下的就是最新版
             if case .installed = result { self?.updates[spec.id] = .upToDate }
             self?.set(spec, result)
@@ -178,6 +180,7 @@ final class VoiceModels {
         cancel(spec)
         updates[spec.id] = nil
         try? FileManager.default.removeItem(at: spec.directory)
+        Self.invalidateCache(spec)
         set(spec, .missing)
     }
 
@@ -197,7 +200,38 @@ final class VoiceModels {
 
     // MARK: - 本机状态
 
-    nonisolated static func installedVersion(_ spec: VoiceModelSpec) -> VoiceModelVersion? {
+    /// 已安装版本的内存缓存：避免每次切输入框（menu）、按语音键、每秒识别在主线程同步读盘 + JSON 解码 + 十几次 stat()。
+    /// 内部下载/删除/refresh 时立即失效；外部（如 Finder 手动改动）最多 10 秒后自然刷新。
+    nonisolated private static let versionCache = OSAllocatedUnfairLock(
+        initialState: [String: (checked: ContinuousClock.Instant, version: VoiceModelVersion?)]()
+    )
+    nonisolated private static let versionCacheTTL: Duration = .seconds(10)
+
+    nonisolated static func invalidateCache(_ spec: VoiceModelSpec? = nil) {
+        versionCache.withLock { cache in
+            if let spec {
+                cache.removeValue(forKey: spec.id)
+            } else {
+                cache.removeAll()
+            }
+        }
+    }
+
+    nonisolated static func installedVersion(_ spec: VoiceModelSpec, forceRefresh: Bool = false) -> VoiceModelVersion? {
+        let now = ContinuousClock.now
+        if !forceRefresh {
+            let hit: (found: Bool, version: VoiceModelVersion?) = versionCache.withLock { cache in
+                guard let entry = cache[spec.id], now - entry.checked < versionCacheTTL else { return (false, nil) }
+                return (true, entry.version)
+            }
+            if hit.found { return hit.version }
+        }
+        let version = readInstalledVersion(spec)
+        versionCache.withLock { $0[spec.id] = (now, version) }
+        return version
+    }
+
+    nonisolated private static func readInstalledVersion(_ spec: VoiceModelSpec) -> VoiceModelVersion? {
         let url = spec.directory.appendingPathComponent("version.json")
         guard let data = try? Data(contentsOf: url),
               let version = try? decoder.decode(VoiceModelVersion.self, from: data) else { return nil }
@@ -209,7 +243,7 @@ final class VoiceModels {
     }
 
     nonisolated private static func localState(_ spec: VoiceModelSpec) -> State {
-        if let version = installedVersion(spec) {
+        if let version = installedVersion(spec, forceRefresh: true) {
             return .installed(bytes: version.files.reduce(0) { $0 + $1.size }, revision: version.revision)
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: spec.directory.path)) ?? []

@@ -848,7 +848,7 @@ final class DictationDemo: NSView, OnboardingDemo {
             let place = switch config.voiceRecognizer {
             case .local: "在这台 Mac 上识别，录音不上传"
             case .cloud: "录音发到你的服务供应商识别"
-            case .trial(let channel): "录音发到\(channel.title)识别，免费体验"
+            case .offline: "用离线模型在这台 Mac 上识别，录音不上传"
             }
             text = place + (config.voicePolish ? "，打进去的是润色好的" : "")
         case .tryVoice:
@@ -954,13 +954,13 @@ final class DictationDemo: NSView, OnboardingDemo {
     }
 }
 
-/// 语音输入那一步插图上面的三种识别方式：本机模型、云端识别、免费体验，右边选的那个亮。
+/// 语音输入那一步插图上面的三种识别方式：本机模型、云端识别、微信/豆包离线模型，选的那个亮。
 final class RecognitionTiles: NSStackView {
 
     private let tiles: [Tile] = [
         Tile(symbol: "laptopcomputer", title: "本机模型"),
         Tile(symbol: "cloud.fill", title: "云端识别"),
-        Tile(symbol: "gift.fill", title: "免费体验"),
+        Tile(symbol: "cpu", title: "微信/豆包"),
     ]
 
     init() {
@@ -976,7 +976,7 @@ final class RecognitionTiles: NSStackView {
         let index = switch recognizer {
         case .local: 0
         case .cloud: 1
-        case .trial: 2
+        case .offline: 2
         }
         for (i, tile) in tiles.enumerated() where tile.selected != (i == index) {
             tile.selected = i == index
@@ -1303,8 +1303,8 @@ final class RecognitionFlow: NSView {
             ("laptopcomputer", .systemGreen, "这台 Mac", "不上传 · 没网也能用")
         case .cloud:
             ("cloud.fill", .systemTeal, "服务供应商", "用你的 API 密钥 · 要联网")
-        case .trial(let channel):
-            ("gift.fill", .systemOrange, "\(channel.title)的服务器", "免费 · 随时可能失效")
+        case .offline(let model):
+            ("cpu", .systemGreen, "这台 Mac", "\(model.shortTitle)模型 · 不上传")
         }
     }
 

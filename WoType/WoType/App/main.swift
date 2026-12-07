@@ -28,6 +28,11 @@ if let flag = CommandLine.arguments.firstIndex(of: "--rime-build"), CommandLine.
     exit(WanxiangProfile.build(userDirectory: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)
 }
 
+// WoType --wanxiang-english：用万象现在的词库生成整词英文候选的表，做完就退出（WanxiangEnglish）
+if CommandLine.arguments.contains("--wanxiang-english") {
+    exit(WanxiangEnglish.generate() ? 0 : 1)
+}
+
 // WoType --nova-convert / --nova-build <目录>：下载的万象词库转成 Nova 的编码、再编译，各一个子进程，做完就退出（NovaData）
 if let flag = CommandLine.arguments.firstIndex(of: "--nova-convert"), CommandLine.arguments.count > flag + 1 {
     exit(NovaProfile.convert(work: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) ? 0 : 1)

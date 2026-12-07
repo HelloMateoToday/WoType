@@ -52,6 +52,7 @@ final class NovaProfile: RimeProfile {
     func options(_ config: Config) -> [(String, Bool)] {
         let layout = config.shuangpin ? Self.layouts[config.shuangpinProfile] ?? "quanpin" : "quanpin"
         return ["zrm", "flypy", "mspy", "sogou", "quanpin"].map { ($0, $0 == layout) }
+            + RimeMixedEnglish.options(config, quanpin: layout == "quanpin")
     }
 
     // MARK: - 补丁

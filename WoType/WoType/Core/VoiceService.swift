@@ -53,6 +53,8 @@ final class VoiceService {
     private var state = State.stopped
     private var process: Process?
     private var input: FileHandle?
+    /// 管道写队列：把所有写盘/写管道系统调用移出 @MainActor，避免 Worker 忙于 GPU 时管道满阻塞主线程
+    private let ioQueue = DispatchQueue(label: "com.wotype.voice.io", qos: .userInitiated)
     private var pending: [String: CheckedContinuation<String, Error>] = [:]
     /// 进程还在载入时先排着，好了再发
     private var queued: [Data] = []
@@ -100,15 +102,30 @@ final class VoiceService {
     private func complete(_ samples: [Float], prompt: String) async throws -> String {
         nextID += 1
         let id = "v\(nextID)"
+        let idBytes = Array(id.utf8)
         let pcm = VoicePCM.int16Data(samples)
-        var seq = 0
+        var frames: [Data] = []
+        var seq: UInt32 = 0
         var offset = 0
         while offset < pcm.count {
             let end = min(offset + Self.chunkBytes, pcm.count)
-            send(["type": "chunk", "id": id, "seq": seq, "pcm": pcm[offset..<end].base64EncodedString()])
+            let sliceLen = end - offset
+            // 二进制音频帧：[0x01][idLen: UInt8][seq: UInt32 LE][pcmLen: UInt32 LE][id UTF-8][raw Int16 LE PCM]
+            // 消除 Base64 膨胀与 JSON 编解码
+            var packet = Data(capacity: 10 + idBytes.count + sliceLen)
+            packet.append(0x01)
+            packet.append(UInt8(idBytes.count))
+            var seqLE = seq.littleEndian
+            var lenLE = UInt32(sliceLen).littleEndian
+            withUnsafeBytes(of: &seqLE) { packet.append(contentsOf: $0) }
+            withUnsafeBytes(of: &lenLE) { packet.append(contentsOf: $0) }
+            packet.append(contentsOf: idBytes)
+            packet.append(pcm[offset..<end])
+            frames.append(packet)
             seq += 1
             offset = end
         }
+        for frame in frames { enqueue(frame) }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 pending[id] = continuation
@@ -177,6 +194,7 @@ final class VoiceService {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let reader = LineSplitter { line in
             Task { @MainActor in VoiceService.shared.received(line) }
         }
@@ -207,6 +225,10 @@ final class VoiceService {
     private func send(_ object: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
         data.append(10)
+        enqueue(data)
+    }
+
+    private func enqueue(_ data: Data) {
         if state == .ready {
             write(data)
         } else {
@@ -215,10 +237,13 @@ final class VoiceService {
     }
 
     private func write(_ data: Data) {
-        do {
-            try input?.write(contentsOf: data)
-        } catch {
-            Log.engine.error("发给 wotype-voice 失败：\(error.localizedDescription, privacy: .public)")
+        guard let handle = input else { return }
+        ioQueue.async {
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                Log.engine.error("发给 wotype-voice 失败：\(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -275,9 +300,11 @@ final class VoiceService {
     }
 }
 
-/// 把管道里读到的字节切成一行一行（读回调在后台线程）。
-private nonisolated final class LineSplitter: @unchecked Sendable {
+/// 把管道里读到的字节切成一行一行（读回调在后台线程；增量扫描，避免 removeSubrange 频繁搬移）。
+nonisolated final class LineSplitter: @unchecked Sendable {
     private var buffer = Data()
+    private var readPos = 0
+    private var scanPos = 0
     private let lock = NSLock()
     private let onLine: (String) -> Void
 
@@ -289,9 +316,20 @@ private nonisolated final class LineSplitter: @unchecked Sendable {
         lock.lock()
         buffer.append(data)
         var lines: [String] = []
-        while let newline = buffer.firstIndex(of: 10) {
-            lines.append(String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self))
-            buffer.removeSubrange(buffer.startIndex...newline)
+        while let newline = buffer[max(readPos, scanPos)..<buffer.count].firstIndex(of: 10) {
+            lines.append(String(decoding: buffer[readPos..<newline], as: UTF8.self))
+            readPos = newline + 1
+            scanPos = readPos
+        }
+        scanPos = buffer.count
+        if readPos == buffer.count {
+            buffer.removeAll(keepingCapacity: true)
+            readPos = 0
+            scanPos = 0
+        } else if readPos >= 4096 && readPos * 2 >= buffer.count {
+            buffer.removeSubrange(0..<readPos)
+            scanPos -= readPos
+            readPos = 0
         }
         lock.unlock()
         lines.forEach(onLine)

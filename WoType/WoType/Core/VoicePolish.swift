@@ -123,10 +123,10 @@ enum VoicePolish {
         }
     }
 
-    /// 开始说话时调：先载入润色模型，把这个场景的系统提示算好（按中文的；说的是英文时到时候再算）。
+    /// 开始说话时调：先载入润色模型，把这个场景对应路由（han / latin / mixed）的系统提示算进 KV 缓存。
     /// 开了上下文时，选同音词的例子也算好（没有上下文就列不出候选，不用这一步）。
     /// 翻译时算的是翻译的提示词（系统提示加例子）。只有本机模型要预热。
-    static func prepare(scene: VoiceScene, withContext: Bool, translating target: TranslationLanguage? = nil) {
+    static func prepare(scene: VoiceScene, route: String = "han", withContext: Bool, translating target: TranslationLanguage? = nil) {
         // 云端不用预热，只要先载入选同音词的读音表
         if (target == nil ? polishEngine : translateEngine) == .cloud {
             if withContext, SpellingSelection.loaded == nil { SpellingSelection.load() }
@@ -138,7 +138,7 @@ enum VoicePolish {
             VoiceService.shared.preparePolish(messages: prompt.translationHead(scene: scene.key, target: target))
         } else {
             guard enabled else { return }
-            VoiceService.shared.preparePolish(messages: [["role": "system", "content": prompt.system(route: "han", scene: scene.key)]])
+            VoiceService.shared.preparePolish(messages: [["role": "system", "content": prompt.system(route: route, scene: scene.key)]])
         }
         guard withContext else { return }
         if let selection = SpellingSelection.loaded {
@@ -262,21 +262,30 @@ enum VoicePolish {
 
     /// 选同音词（pipeline.go 的选择那一步）：列出和上下文读音相同的写法，模型选换不换。
     /// 没有候选、全是拿不准的（ambiguous，只能不换）时不问模型。
+    /// 候选计算和结果替换均放在后台线程执行，不阻塞主线程浮窗动画。
     private static func selectSpelling(_ source: String, scene: String, context: VoiceContext, terms: [String],
                                        engine: PolishEngine, use: CloudUse) async -> String {
         guard let selection = SpellingSelection.loaded else { return source }
         let c = context.bounded()
         let fields = SpellingSelection.Fields(screen: c.screen, before: c.before, after: c.after,
                                               history: c.history.joined(separator: "\n"), terms: terms.joined(separator: "\n"))
-        guard let prepared = SpellingSelection.prepare(source, scene: scene, compounds: true, fields),
-              !prepared.hypotheses.isEmpty,
+        let prepared = await Task.detached(priority: .userInitiated) {
+            SpellingSelection.prepare(source, scene: scene, compounds: true, fields)
+        }.value
+        guard let prepared, !prepared.hypotheses.isEmpty,
               prepared.hypotheses.contains(where: { $0.status == "unique" }) else { return source }
         do {
             let output = try await generate(PolishPrompt.Request(
                 messages: selection.examples + [["role": "user", "content": prepared.text]], maxTokens: 128), engine: engine, use: use)
             guard let data = output.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
-                  let choices = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-                  let edited = SpellingSelection.apply(source, scene: scene, fields, choices: choices) else {
+                  let choices = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+                Log.input.info("选同音词：模型的回答不合规矩，不换")
+                return source
+            }
+            let edited = await Task.detached(priority: .userInitiated) {
+                SpellingSelection.apply(source, scene: scene, fields, choices: choices)
+            }.value
+            guard let edited else {
                 Log.input.info("选同音词：模型的回答不合规矩，不换")
                 return source
             }
@@ -484,8 +493,8 @@ final class SpellingSelection {
         var terms = ""
     }
 
-    nonisolated struct Prepared {
-        struct Hypothesis: Decodable {
+    nonisolated struct Prepared: Decodable, Sendable {
+        struct Hypothesis: Decodable, Sendable {
             let id: String
             let status: String
         }
@@ -548,23 +557,25 @@ final class SpellingSelection {
     }
 
     nonisolated static func prepare(_ source: String, scene: String, compounds: Bool, _ fields: Fields) -> Prepared? {
+        // 按上下文大小预估初始缓冲，避免 4KB 溢出后把整个 Rust prepare 流程重跑第二遍
+        let estimated = max(8192, (source.utf8.count + fields.screen.utf8.count + fields.before.utf8.count
+            + fields.after.utf8.count + fields.history.utf8.count + fields.terms.utf8.count) * 2 + 2048)
         let json = cStrings([source, scene, fields.screen, fields.before, fields.after, fields.history, fields.terms]) { p in
-            readBuffer { wotype_polish_spelling_prepare(p[0], p[1], compounds ? 1 : 0, p[2], p[3], p[4], p[5], p[6], $0, $1) }
+            readBuffer(initialCapacity: estimated) {
+                wotype_polish_spelling_prepare(p[0], p[1], compounds ? 1 : 0, p[2], p[3], p[4], p[5], p[6], $0, $1)
+            }
         }
-        guard let json, !json.isEmpty, let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let text = object["text"] as? String,
-              let list = try? JSONDecoder().decode([Prepared.Hypothesis].self,
-                                                  from: JSONSerialization.data(withJSONObject: object["hypotheses"] ?? [])) else {
-            return nil
-        }
-        return Prepared(text: text, hypotheses: list)
+        guard let json, !json.isEmpty, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(Prepared.self, from: data)
     }
 
     nonisolated static func apply(_ source: String, scene: String, _ fields: Fields, choices: [String: String]) -> String? {
         let lines = choices.map { "\($0.key)\t\($0.value)" }.joined(separator: "\n")
+        let estimated = max(4096, source.utf8.count * 2 + 512)
         return cStrings([source, scene, fields.screen, fields.before, fields.after, fields.history, fields.terms, lines]) { p in
-            readBuffer { wotype_polish_spelling_apply(p[0], p[1], 1, p[2], p[3], p[4], p[5], p[6], p[7], $0, $1) }
+            readBuffer(initialCapacity: estimated) {
+                wotype_polish_spelling_apply(p[0], p[1], 1, p[2], p[3], p[4], p[5], p[6], p[7], $0, $1)
+            }
         }
     }
 
@@ -576,8 +587,9 @@ final class SpellingSelection {
     }
 
     /// 调「写进缓冲区、返回要多大」的接口；返回 SIZE_MAX 是失败。
-    nonisolated private static func readBuffer(_ body: (UnsafeMutablePointer<CChar>, Int) -> Int) -> String? {
-        var capacity = 4096
+    nonisolated private static func readBuffer(initialCapacity: Int = 4096,
+                                               _ body: (UnsafeMutablePointer<CChar>, Int) -> Int) -> String? {
+        var capacity = max(256, initialCapacity)
         while true {
             var buffer = [CChar](repeating: 0, count: capacity)
             let needed = buffer.withUnsafeMutableBufferPointer { body($0.baseAddress!, capacity) }

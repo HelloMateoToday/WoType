@@ -58,6 +58,8 @@ engine:
     - lua_filter@*wotype_nova_filter
     # WoType：英文候选，照微信输入法排（lua/wotype_english.lua）
     - lua_filter@*wotype_english
+    # WoType：句子中间夹英文（我用 iPhone 打电话），和万象共用（lua/wotype_mixed.lua）
+    - lua_filter@*wotype_mixed
     - uniquifier
 
 speller:
@@ -85,6 +87,20 @@ translator:
 nova_query:
   __include: /translator
   enable_user_dict: false
+
+# WoType：句中英文（lua/wotype_mixed.lua）。拼音段换成双拼编码查 nova_query；英文词表是 WoType 装词库时生成的
+wotype_mixed:
+  translator: nova_query
+  english: dict/nova_english.txt
+  raw: nova_qp_raw
+  raw_map: nova_qp_map
+
+# WoType：整词英文候选（lua/wotype_english.lua，和万象共用）。表是 WoType 装词库时生成的；
+# 原始字母和音节信息由 lua/nova_quanpin.lua 写在会话属性里（Rime 的输入是双拼编码）
+wotype_english:
+  table: dict/nova_english.txt
+  raw: nova_qp_raw
+  parse: nova_qp_parse
 
 key_binder:
   import_preset: default

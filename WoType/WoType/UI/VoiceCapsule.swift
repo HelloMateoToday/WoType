@@ -48,6 +48,7 @@ final class VoiceCapsule {
         model.learned = nil
         model.undoHovered = false
         placeUndo(nil)
+        if panel?.isVisible == true { capsule?.start() }
     }
 
     /// 把接点击的小窗口放到撤销按钮上（frame 是浮窗视图里的位置，nil 就收起）。
@@ -75,7 +76,10 @@ final class VoiceCapsule {
         panel.becomesKeyOnlyIfNeeded = true
         configureOverlay(panel)
         let hotspot = UndoHotspot()
-        hotspot.onHover = { [weak self] inside in self?.model.undoHovered = inside }
+        hotspot.onHover = { [weak self] inside in
+            self?.model.undoHovered = inside
+            self?.capsule?.start()
+        }
         hotspot.onClick = { [weak self] in
             guard let self, let id = self.model.learned?.id else { return }
             self.dismissLearned()

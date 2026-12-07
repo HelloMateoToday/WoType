@@ -45,6 +45,8 @@ mkdir -p "$DEST"
 
 # 方案、Lua、码表
 rsync -a --delete engine/nova/schema/lua/ "$DEST/lua/"
+# 和万象共用的 Lua：句中英文
+cp engine/rime/lua/*.lua "$DEST/lua/"
 cp engine/nova/schema/*.yaml engine/nova/schema/*.txt "$DEST/"
 
 # Nova 的 default.yaml 引用 Rime 基础包（rime-prelude，LGPL-3.0）的两个文件，鼠须管自带、WoType 没有

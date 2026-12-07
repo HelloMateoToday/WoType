@@ -30,6 +30,7 @@ WoType 只用引擎：鼠须管外壳、Nova 的面板（`sources/`、`nova-ui/`
 | `schema/lua/nova_quanpin.lua` | 全拼纠错读方案的 `nova_quanpin/correction`（没写是开） | WoType 的「按错键自动纠正」开关 |
 | `schema/lua/nova_quanpin.lua` | 交给 Rime 之前先写 `nova_qp_raw`（上游在 update 通知里写，出候选时读到的是上一键的）；另写 `nova_qp_parse`（音节数、解得通不通） | 英文候选要这一键的原始字母和拼音解得怎么样 |
 | `schema/lua/wotype_english.lua`（新）、`schema/nova.schema.yaml` | 英文候选的过滤器，接在 `wotype_nova_filter` 后面 | 照微信输入法排英文 |
+| `schema/nova.schema.yaml` | 接上 `lua_filter@*wotype_mixed`（`engine/rime/lua/wotype_mixed.lua`，和万象共用，`fetch-nova.sh` 拷进来）和它的设置 `wotype_mixed` | 句子中间夹英文 |
 | `schema/nova.schema.yaml`、`schema/lua/nova_sentences.lua` | 查词的翻译器改用新命名空间 `nova_query`（`translator` 的设置、不带用户词库），上游用 `translator` | librime 给每个带用户词库的翻译器接一份删词事件，⇧⌫ 删一次处理两遍，第二遍删掉刷新后排在同一位置的词 |
 | `schema/lua/nova_sentences.lua` | 看到 `wotype_reopen` 时设 `nova_flush`、`nova_open_from`（段头）和一个对不上音节的 `nova_redecode` | ⇧⌫ 删完刷新时整段重新解码，删掉的词不再挂在首选上，GPT-2 也不把它带回来 |
 | `schema/lua/nova_quanpin.lua` | → 到拼音末尾就清掉 `nova_cursor`（上游在光标原本不在末尾时还留着） | WoType 里到末尾后要多按一下 → 才去移候选高亮 |

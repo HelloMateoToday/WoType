@@ -140,10 +140,11 @@ rm -rf "$ICONSET"
 # 要装的 WoType.app。default.profraw 是源码目录里的覆盖率统计残留（跑测试时写的），被同步文件夹带进了 App 包
 rsync -a --delete --exclude default.profraw "$APP/" "$PAYLOAD/"
 
-# 签名从里往外：语音小程序 → WoType.app → 安装器 → DMG。公证要 hardened runtime 和时间戳。
+# 签名从里往外：语音小程序（wotype-voice、wotype-asr）→ WoType.app → 安装器 → DMG。公证要 hardened runtime 和时间戳。
 # 不写指定要求：Developer ID 默认的是「Bundle ID + 团队」，换版本还是同一个程序，给过的权限不丢
 sign() { codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$@"; }
 [[ -f "$PAYLOAD/Contents/MacOS/wotype-voice" ]] && sign "$PAYLOAD/Contents/MacOS/wotype-voice"
+[[ -f "$PAYLOAD/Contents/MacOS/wotype-asr" ]] && sign --entitlements engine/asr/wotype-asr.entitlements "$PAYLOAD/Contents/MacOS/wotype-asr"
 for dylib in "$PAYLOAD"/Contents/MacOS/*.dylib "$PAYLOAD"/Contents/Frameworks/rime-plugins/*.dylib "$PAYLOAD"/Contents/Frameworks/*.dylib; do
   [[ -f "$dylib" ]] && sign "$dylib"
 done

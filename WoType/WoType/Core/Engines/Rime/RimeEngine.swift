@@ -66,7 +66,7 @@ final class RimeEngine {
         boot(api, finalizeFirst: false)
     }
 
-    /// 换了语法模型（下载、删除）、补丁（模糊音、双拼、纠错）、词库：结束再重新初始化。期间按键交给应用，不到一秒
+    /// 换了补丁（模糊音、双拼、纠错）、词库、整句模型：结束再重新初始化。期间按键交给应用，不到一秒
     func reload() {
         guard let api, wanted else { return }
         guard ready else {
@@ -112,7 +112,7 @@ final class RimeEngine {
         reload()
     }
 
-    /// 切到别的引擎：关掉会话、结束 librime（放掉映射进来的词库和语法模型）
+    /// 切到别的引擎：关掉会话、结束 librime（放掉映射进来的词库和模型）
     func unload() {
         wanted = false
         session = nil

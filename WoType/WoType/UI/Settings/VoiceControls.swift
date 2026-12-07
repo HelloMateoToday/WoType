@@ -113,13 +113,16 @@ final class LevelMeterView: NSView {
     private var velocity = [CGFloat](repeating: 0, count: count)
     private var link: CADisplayLink?
     private var last = Date()
+    private var lastPush = Date.distantPast
 
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.count) * 7 - 3, height: 36) }
 
     func push(_ level: Float) {
+        lastPush = Date()
         levels.append(level)
         if levels.count > 48 { levels.removeFirst(levels.count - 48) }
         if link == nil, window != nil {
+            last = lastPush
             let link = displayLink(target: self, selector: #selector(step))
             link.add(to: .main, forMode: .common)
             self.link = link
@@ -134,27 +137,40 @@ final class LevelMeterView: NSView {
     }
 
     /// 每根竖条朝目标高度走一步（弹簧：刚度 520、阻尼 32，和 Arion 一样）。
+    /// 无新输入且所有竖条归位静止后自动停掉 CADisplayLink，避免空闲时 120Hz 空转重绘。
     @objc private func step() {
         let now = Date()
         let dt = min(0.05, now.timeIntervalSince(last))
         last = now
+        let silent = now.timeIntervalSince(lastPush) > 0.25
         let spring = SpringCurve(stiffness: 520, damping: 32)
         let width: CGFloat = 4
         let height = bounds.height
         let n = levels.count
+        var moving = !silent
         for i in 0..<Self.count {
             // levelAt：最新的在中间，往两边是更早的
             let index = n - 1 - abs(i - Self.count / 2) * max(n / Self.count, 1)
-            let level = index >= 0 && index < n ? CGFloat(levels[index]) : 0
+            let level = (!silent && index >= 0 && index < n) ? CGFloat(levels[index]) : 0
             let shape = 1 - 0.55 * CGFloat(abs(i - Self.count / 2)) / CGFloat(Self.count / 2 + 1)
             let target = width + (height - width) * level * shape
             var value = Double(heights[i])
             var speed = Double(velocity[i])
             spring.update(value: &value, velocity: &speed, target: Double(target), deltaTime: dt)
+            if abs(value - Double(target)) < 0.05 && abs(speed) < 0.5 {
+                value = Double(target)
+                speed = 0
+            } else {
+                moving = true
+            }
             heights[i] = CGFloat(value)
             velocity[i] = CGFloat(speed)
         }
         needsDisplay = true
+        if !moving {
+            link?.invalidate()
+            link = nil
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {

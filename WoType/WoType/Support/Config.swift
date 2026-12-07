@@ -250,8 +250,6 @@ nonisolated struct Config: Codable, Equatable {
     var voiceCloudReasoning = false
     /// 识别方式：本机，或体验渠道
     var voiceRecognizer = VoiceRecognizer.local
-    /// 看过说明、同意用的体验渠道（TrialChannel 的 rawValue）：第一次选时弹一次说明
-    var voiceTrialAccepted: [String] = []
     /// 添加的云端识别（密钥按 id 存在 cloud-keys.json 里，CloudSpeech）
     var cloudSpeechModels: [CloudSpeechModel] = []
 
@@ -333,7 +331,6 @@ nonisolated struct Config: Codable, Equatable {
         voiceCloudReasoning = try c.decodeIfPresent(Bool.self, forKey: .voiceCloudReasoning) ?? d.voiceCloudReasoning
         cloudModels = (try? c.decodeIfPresent([CloudModel].self, forKey: .cloudModels)) ?? d.cloudModels
         voiceRecognizer = (try? c.decodeIfPresent(VoiceRecognizer.self, forKey: .voiceRecognizer)) ?? d.voiceRecognizer
-        voiceTrialAccepted = (try? c.decodeIfPresent([String].self, forKey: .voiceTrialAccepted)) ?? d.voiceTrialAccepted
         // 一项一项读：认不得的服务商（比如没接的）跳过，不连累别的
         cloudSpeechModels = ((try? c.decodeIfPresent([Lossy<CloudSpeechModel>].self, forKey: .cloudSpeechModels)) ?? nil)?
             .compactMap(\.value) ?? d.cloudSpeechModels
@@ -401,7 +398,6 @@ nonisolated struct Config: Codable, Equatable {
         try c.encode(voiceCloudReasoning, forKey: .voiceCloudReasoning)
         try c.encode(cloudModels, forKey: .cloudModels)
         try c.encode(voiceRecognizer, forKey: .voiceRecognizer)
-        try c.encode(voiceTrialAccepted, forKey: .voiceTrialAccepted)
         try c.encode(cloudSpeechModels, forKey: .cloudSpeechModels)
         try c.encodeIfPresent(voicePolishCloudModel, forKey: .voicePolishCloudModel)
         try c.encodeIfPresent(voiceTranslateCloudModel, forKey: .voiceTranslateCloudModel)
@@ -414,7 +410,7 @@ nonisolated struct Config: Codable, Equatable {
         case voicePolishEngine, voiceTranslateKey, voicePreviousTranslateKey, voiceTranslateLanguage
         case voiceCloudProvider, voiceCloudModels, voiceCloudReasoning, voiceTranslateEngine
         case cloudModels, voicePolishCloudModel, voiceTranslateCloudModel
-        case voiceRecognizer, voiceTrialAccepted, cloudSpeechModels
+        case voiceRecognizer, cloudSpeechModels
         case slashDunhao, autoPair, spaceCJKLatin, chaizi, vNumber, quickPhraseCandidates, cloudCandidates
         case candidateTranslation, translationTarget, translationEngine
         case selectionReplace, selectionShow, selectionWindowPosition, selectionWindowMaxHeight, selectionSourceOrder

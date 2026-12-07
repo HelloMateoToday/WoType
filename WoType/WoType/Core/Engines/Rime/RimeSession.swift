@@ -41,6 +41,7 @@ final class RimeSession {
 
     /// 不用重新部署的开关（万象的繁体、表情，Nova 的双拼打法）
     func apply(_ config: Config) {
+        rowCacheValid = false
         for (name, on) in profile.options(config) { api.pointee.set_option!(id, name, on ? 1 : 0) }
     }
 
@@ -91,8 +92,8 @@ final class RimeSession {
     // MARK: - 快照
 
     /// librime 现在的状态转成 Snapshot：先取走要上屏的文字，再读组字区和这一页候选。
-    /// extraCommit：WoType 自己要上屏的（原样输入、译文……）；pair：上屏文字过不过符号补全
-    private func snapshot(handled: Bool, extraCommit: String = "", pair: Bool = true) -> Snapshot {
+    /// extraCommit：插在 librime 上屏文字前面的；appendCommit：接在后面的；pair：上屏文字过不过符号补全
+    private func snapshot(handled: Bool, extraCommit: String = "", appendCommit: String = "", pair: Bool = true) -> Snapshot {
         var commit = extraCommit
         var rimeCommit = RimeCommit()
         rimeCommit.data_size = Int32(MemoryLayout<RimeCommit>.stride - MemoryLayout<Int32>.stride)
@@ -100,6 +101,7 @@ final class RimeSession {
             if let text = rimeCommit.text { commit += String(cString: text) }
             _ = api.pointee.free_commit!(&rimeCommit)
         }
+        commit += appendCommit
         // 万象在自定义短语的换行前加了零宽空格（照顾 Electron 应用），上屏不要它
         commit = commit.replacingOccurrences(of: "\u{200B}\n", with: "\n")
         // 带光标位置的快捷短语：上屏后光标退到标记处
@@ -278,6 +280,7 @@ final class RimeSession {
         expanded = false
         navigated = false
         raw = nil
+        rowCacheValid = false
     }
 
     /// 原样输入里的按键
@@ -331,6 +334,7 @@ final class RimeSession {
         guard digit >= 1, digit <= row.count else { return snapshot(handled: true) }
         let handled = api.pointee.select_candidate!(id, gridItems[row.lowerBound + digit - 1].index) != 0
         expanded = false
+        rowCacheValid = false
         return snapshot(handled: handled)
     }
 
@@ -413,11 +417,18 @@ final class RimeSession {
     private var rowItems: [Entry] = []
     private var rowStarts: [Int] = [0]
     private var rowMore = false
+    /// 上次排好行的状态：按键没改变候选表（比如刚画完候选窗紧接着按数字/方向键）时直接复用，省一次 librime 滤镜遍历
+    private var rowCacheValid = false
+    private var rowCachedHighlighted = -1
 
     /// 从第一个候选起逐行贪心装填，找到高亮所在的那一行。一行最多 rowLimit 个，
     /// 所以只取到高亮后面 rowLimit 个：高亮那一行一定排得完
     private func refreshRow(highlighted: Int) {
+        if rowCacheValid, rowCachedHighlighted == highlighted, !row.isEmpty {
+            return
+        }
         row = []
+        rowCacheValid = false
         let (items, more) = candidates(limit: highlighted + Self.rowLimit + 1)
         guard !items.isEmpty else { return }
         let cursor = position(of: highlighted, in: items)
@@ -444,6 +455,8 @@ final class RimeSession {
         }
         rowItems = items
         rowMore = more
+        rowCachedHighlighted = highlighted
+        rowCacheValid = true
     }
 
     /// 翻到下一行、上一行：让 librime 高亮那一行的第一个
@@ -466,6 +479,7 @@ final class RimeSession {
         refreshRow(highlighted: highlighted)
         guard digit >= 1, digit <= row.count else { return nil }
         let handled = api.pointee.select_candidate!(id, row[digit - 1].index) != 0
+        rowCacheValid = false
         return snapshot(handled: handled)
     }
 
@@ -633,6 +647,10 @@ final class RimeSession {
     private func typedPinyin(_ remaining: String) -> (text: String, caret: Int?)? {
         guard let names = profile.typedInput, let typed = typedRaw, let mapText = property(names.map),
               let input = api.pointee.get_input!(id).map({ String(cString: $0) }) else { return nil }
+        // 句中英文的候选（lua/wotype_mixed.lua）自己给了按原始字母切好的组字区（wo yong iphone da dian hua；
+        // 选过前半段后是剩下那段的，如 shang de issue），照用：去掉空格后就是打的字母的结尾
+        let letters = remaining.replacingOccurrences(of: " ", with: "")
+        if !letters.isEmpty, typed.lowercased().hasSuffix(letters.lowercased()) { return (remaining, nil) }
         let map = mapText.split(separator: ",").compactMap { Int($0) }
         let code = input.utf8.count
         let rawBytes = Array(typed.utf8)
@@ -691,6 +709,7 @@ extension RimeSession: PinyinSession {
             // Nova：先让它删完刷新候选时整段重新解码，不然输入没变、首选还挂着删掉的词（RimeProfile.reopenProperty）
             if let reopen = profile.reopenProperty { api.pointee.set_property!(id, reopen, "1") }
             _ = api.pointee.delete_candidate!(id, highlighted)
+            rowCacheValid = false
             // 不是学到的词（没删什么）时 librime 不刷新，标记别留到下一键
             if let reopen = profile.reopenProperty { api.pointee.set_property!(id, reopen, "") }
             return snapshot(handled: true)
@@ -719,6 +738,10 @@ extension RimeSession: PinyinSession {
             // , : 由 InputController 照微信输入法处理（先出中文，后面接数字再换成英文）
             if config.asciiPunctAfterDigit, [0x2E, 0x2F].contains(key), let before, ("0"..."9").contains(before) {
                 return snapshot(handled: false)
+            }
+            // 按 / 直接输入顿号「、」（照微信输入法、水杉）；关掉时照常交给方案（/sj、/sym、/fh）
+            if config.slashDunhao, plain, key == 0x2F {
+                return snapshot(handled: true, extraCommit: "、", pair: false)
             }
             // 汉字后面打数字：由这里上屏，InputController 按 spacedCommit 补空格（数字 librime 不收，会直接交给应用）
             if config.spaceCJKLatin, (0x30...0x39).contains(key), let before, Self.isCJK(before) {
@@ -758,6 +781,12 @@ extension RimeSession: PinyinSession {
         } else if plain, (0x31...0x39).contains(key), let picked = pick(Int(key) - 0x30) {
             return picked
         }
+        // 按 / 输入顿号「、」（照微信输入法、水杉）：组字中直接上屏当前候选 + 「、」
+        if Settings.shared.config.slashDunhao, plain, key == 0x2F, !idle {
+            _ = api.pointee.commit_composition!(id)
+            endInput()
+            return snapshot(handled: true, appendCommit: "、", pair: false)
+        }
         // 换了编码的方案（Nova）：回车上屏打的字母（交给 librime 的话上屏的是它的双拼编码：nova → niba），照微信
         if profile.typedInput != nil, plain, key == UInt32(WOTYPE_KEY_RETURN), !idle {
             let text = pendingText()
@@ -771,6 +800,7 @@ extension RimeSession: PinyinSession {
         punctuationIdle = idle
         defer { punctuationKey = nil }
         let handled = api.pointee.process_key!(id, sym, Self.mask(modifiers)) != 0
+        rowCacheValid = false
         return snapshot(handled: handled)
     }
 
@@ -785,6 +815,7 @@ extension RimeSession: PinyinSession {
         guard shown.indices.contains(index) else { return snapshot(handled: false) }
         let handled = api.pointee.select_candidate!(id, shown[index].index) != 0
         expanded = false
+        rowCacheValid = false
         return snapshot(handled: handled)
     }
 
@@ -820,8 +851,9 @@ extension RimeSession: PinyinSession {
         if let name = profile.contextProperty { api.pointee.set_property!(id, name, "-") }
     }
 
-    /// 要光标前的文字：判断数字后的标点、汉字和数字之间补空格；Nova 还交给 GPT-2 当上文
-    var wantsContext: Bool { true }
+    /// 只有方案需要上文（Nova 给 GPT-2）或开了中英文自动加空格时才向应用读光标前文字，
+    /// 避免万象每次起手打首字母白做跨进程 IPC；数字后打 . / 的前一个字已经通过 preceding 传进来了
+    var wantsContext: Bool { profile.contextProperty != nil || Settings.shared.config.spaceCJKLatin }
 
     var contextLength: Int { profile.contextLength }
 

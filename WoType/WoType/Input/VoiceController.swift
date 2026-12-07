@@ -42,8 +42,8 @@ final class VoiceController {
     private var app: String?
     /// 窗口里看得到的文字（开始说话时到后台去读，润色前等它）
     private var screenTask: Task<String?, Never>?
-    /// 这次听写已经预热过润色模型
-    private var polishPrepared = false
+    /// 这次听写已经预热过哪个润色路由（nil 表示还没预热；中英混说中途从 han 变 mixed 时补热 mixed 前缀缓存）
+    private var preparedPolishRoute: String?
     private var finalizeTask: Task<Void, Never>?
 
     private init() {
@@ -170,6 +170,9 @@ final class VoiceController {
             }
             VoiceService.shared.prepare()
         }
+        if case .offline(let model) = choice, model.installed {
+            OfflineASRService.shared.prepare()
+        }
         // 润色的场景按开始说话时的输入框定，先按 App 定；是不是搜索框在按键处理完以后到后台去查
         // （处理按键时查会和前台 App 互相等，见 VoiceScene.focusedSearchField）
         let app = client.bundleIdentifier()
@@ -202,10 +205,13 @@ final class VoiceController {
                 return fail(Notice(title: "云端识别不可用", hint: "在设置 › 模型管理里检查密钥"))
             }
             recognizer = cloud
-        case .trial(let channel):
-            recognizer = channel.makeRecognizer()
+        case .offline(let model):
+            guard model.installed else {
+                return fail(Notice(title: "\(model.shortTitle)模型还没导入", hint: "在设置 › 模型管理里导入"))
+            }
+            recognizer = OfflineRecognizer(model: model)
         }
-        polishPrepared = false
+        preparedPolishRoute = nil
         recognizer.onRevision = { [weak self, weak recognizer] in
             guard let self, let recognizer, recognizer === self.recognizer else { return }
             self.acceptDraft(recognizer.partial)
@@ -332,21 +338,25 @@ final class VoiceController {
 
     /// 第一行草稿出来以后再预热润色模型（载入模型、把提示词算进缓存）。和开始说话同时做的话，
     /// 辅助进程刚启动时会和识别抢 GPU，第一行草稿从 1.3 秒推迟到 3 秒。
-    /// 辅助进程开着时提示词已经缓存了，预热什么都不做。
+    /// 按当前草稿的实际路由（han / latin / mixed）预热，若中途从纯中文变成中英混说则补热 mixed 前缀，
+    /// 避免松键后 KV 缓存未命中白等 ~0.8 秒。
     private func preparePolish() {
         if let translating {
-            guard !polishPrepared else { return }
-            polishPrepared = true
+            guard preparedPolishRoute == nil else { return }
+            preparedPolishRoute = "translate"
             let config = Settings.shared.config
             VoicePolish.prepare(scene: scene, withContext: config.voiceContextCursor || config.voiceContextScreen
                 || config.voiceContextHistory, translating: translating)
             return
         }
-        guard !polishPrepared, VoicePolish.enabled else { return }
-        polishPrepared = true
+        guard VoicePolish.enabled else { return }
+        let route = lastDraft.isEmpty ? "han" : VoicePolish.route(lastDraft)
+        guard preparedPolishRoute != route else { return }
+        let first = preparedPolishRoute == nil
+        preparedPolishRoute = route
         let config = Settings.shared.config
-        VoicePolish.prepare(scene: scene, withContext: config.voiceContextCursor
-            || config.voiceContextScreen || config.voiceContextHistory)
+        VoicePolish.prepare(scene: scene, route: route,
+                            withContext: first && (config.voiceContextCursor || config.voiceContextScreen || config.voiceContextHistory))
     }
 
     /// 润色要参考的上下文（照设置）：光标前后的文字这时候读（还没插入，也不在处理按键）；

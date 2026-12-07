@@ -47,17 +47,36 @@ let polishInstructions = """
 """
 
 /// 载入识别模型。mlx-audio-swift 第一次载入会往模型目录里写 tokenizer.json，
-/// 所以在临时目录里用链接载入，不改用户的模型目录（那里的文件都校验过）。
+/// 所以在缓存目录里用软链载入，不改用户的模型目录（那里的文件都校验过）；
+/// 同时持久化缓存生成好的 tokenizer.json（仅在模型 version.json 变化时重建），避免每次闲置重启都重新合成。
 func loadASRModel(_ directory: URL) async throws -> Qwen3ASRModel {
     let fm = FileManager.default
-    let staging = fm.temporaryDirectory.appendingPathComponent("wotype-asr-" + UUID().uuidString)
-    try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-    defer { try? fm.removeItem(at: staging) }
+    let cacheBase = (fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory)
+        .appendingPathComponent("WoType/asr-staging", isDirectory: true)
+    let dirKey = directory.lastPathComponent.isEmpty ? "default" : directory.lastPathComponent
+    let staging = cacheBase.appendingPathComponent(dirKey, isDirectory: true)
+    try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+    // 指纹：模型目录路径 + version.json 的修改时间与大小（模型更新时清掉旧的 tokenizer.json 缓存）
+    let versionURL = directory.appendingPathComponent("version.json")
+    let attrs = try? fm.attributesOfItem(atPath: versionURL.path)
+    let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    let stamp = "\(directory.path)|\(mtime)|\(size)"
+    let stampURL = staging.appendingPathComponent(".stamp")
+    let previousStamp = try? String(contentsOf: stampURL, encoding: .utf8)
+    let keepTokenizer = (previousStamp == stamp)
+
+    for existing in (try? fm.contentsOfDirectory(atPath: staging.path)) ?? [] {
+        if keepTokenizer && existing == "tokenizer.json" { continue }
+        try? fm.removeItem(at: staging.appendingPathComponent(existing))
+    }
     for name in try fm.contentsOfDirectory(atPath: directory.path)
     where !name.hasPrefix(".") && name != "version.json" && name != "tokenizer.json" && !name.hasSuffix(".partial") {
         try fm.createSymbolicLink(at: staging.appendingPathComponent(name),
                                   withDestinationURL: directory.appendingPathComponent(name))
     }
+    try? stamp.write(to: stampURL, atomically: true, encoding: .utf8)
     return try await Qwen3ASRModel.fromModelDirectory(staging)
 }
 

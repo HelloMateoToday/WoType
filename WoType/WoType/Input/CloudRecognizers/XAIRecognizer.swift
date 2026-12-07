@@ -66,8 +66,13 @@ final class XAIRecognizer: SpeechRecognizer {
         guard failure == nil else { return }
         pending.append(VoicePCM.int16Data(frame))
         while pending.count >= Self.chunkBytes {
-            chunkSink.yield(Data(pending.prefix(Self.chunkBytes)))
-            pending = Data(pending.dropFirst(Self.chunkBytes))
+            if pending.count == Self.chunkBytes {
+                chunkSink.yield(pending)
+                pending.removeAll(keepingCapacity: true)
+            } else {
+                chunkSink.yield(Data(pending.prefix(Self.chunkBytes)))
+                pending.removeFirst(Self.chunkBytes)
+            }
         }
     }
 

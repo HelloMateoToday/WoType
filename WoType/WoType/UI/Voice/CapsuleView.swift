@@ -128,6 +128,24 @@ final class CapsuleView: NSView {
     private let bodyMedium = NSFont.systemFont(ofSize: VoiceStyle.body, weight: .medium)
     private let captionFont = NSFont.systemFont(ofSize: VoiceStyle.caption)
     private var advances: [Character: Double] = [:]
+    /// 短文案宽度缓存（避免每帧在 rowSize 中重复 NSString.size 测量）
+    private var textWidthCache: [String: Double] = [:]
+    /// lineText 缓存（避免每帧 6 遍全串替换）
+    private var lineTextCache: (raw: String, line: String)?
+    /// 外观是否暗色缓存（只在系统外观切换时重新解析 VoiceTokens）
+    private var resolvedDark: Bool?
+    /// 胶囊尺寸/主题脏检查缓存（尺寸与配色未变时跳过重建 3 个 CGPath 阴影与亮边）
+    private var lastPillGeometry: (size: CGSize, dark: Bool)?
+    /// liveSlotWidth 缓存：草稿文字未变时不每帧对 600 字做 CTLine 排版
+    private var slotWidthCache: (text: String, width: Double)?
+    /// 纯淡入（无宽度缩放与 ghost）草稿的几何排版缓存：仅文字变化时重算 CTLine 与各字坐标，淡入帧零 CoreText 开销
+    private var draftGeometryCache: (session: String, text: String, window: Int, windowText: String, utf16Offsets: [Int], full: Double, xs: [Int: Double])?
+    /// 稳态草稿缓存：文字、颜色和过渡态均未变时复用上帧的 NSAttributedString、宽度与字位置，跳过每帧 CoreText 重排
+    private var draftLayoutCache: (session: String, text: String, ink: NSColor, line: NSAttributedString, full: Double, xs: [Int: Double])?
+    /// 本帧草稿打字机是否仍在动画
+    private var draftAnimating = false
+    /// 静态停留期暂停 CADisplayLink 后，用于到期自动唤醒播退场动画的定时器
+    private var wakeTimer: Timer?
     /// 上一帧草稿画的文字和要滑出去的宽度（改字时让滑动跟着宽度一起挪）
     private var drawnDraft: (session: String, text: String, hidden: Double, xs: [Int: Double], shift: Double)?
     /// 结尾变短时滑动先停住：到什么时候、停在哪儿、变短前有几个字
@@ -174,8 +192,25 @@ final class CapsuleView: NSView {
 
     // MARK: - 逐帧
 
-    /// 开始逐帧刷新（浮窗要显示时调）。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        resolvedDark = nil
+        lastPillGeometry = nil
+        if pillShown { start() }
+    }
+
+    private func syncAppearance() {
+        if resolvedDark != nil { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        resolvedDark = dark
+        tokens = VoiceTokens.resolve(dark: dark)
+        lastPillGeometry = nil
+    }
+
+    /// 开始逐帧刷新（浮窗要显示或状态变化时调）。
     func start() {
+        wakeTimer?.invalidate()
+        wakeTimer = nil
         guard link == nil else { return }
         let link = displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
@@ -183,33 +218,52 @@ final class CapsuleView: NSView {
     }
 
     private func stop() {
+        wakeTimer?.invalidate()
+        wakeTimer = nil
         link?.invalidate()
         link = nil
     }
 
+    /// 动画已静止、但结果/提示仍需停留几秒：停掉 120Hz CADisplayLink，定一个单次定时器在到期时唤醒播退场动画。
+    private func sleep(for delay: TimeInterval) {
+        link?.invalidate()
+        link = nil
+        wakeTimer?.invalidate()
+        wakeTimer = Timer.scheduledTimer(withTimeInterval: max(0.016, delay), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.start() }
+        }
+    }
+
     @objc private func step(_ link: CADisplayLink) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        tokens = VoiceTokens.resolve(dark: dark)
+        syncAppearance()
         let scale = window?.backingScaleFactor ?? 2
+        let now = Date()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        frame(now: Date(), scale: scale)
+        let stayDuration = frame(now: now, scale: scale)
         CATransaction.commit()
+        if let stayDuration, stayDuration > 0, !animator.moving, !draftAnimating {
+            sleep(for: stayDuration)
+        }
     }
 
     /// 测试用：画 now 这一帧（不开逐帧刷新），返回草稿区在视图里的位置（没有草稿是 nil）。
     func renderForTesting(at now: Date, scale: CGFloat = 2) -> CGRect? {
+        syncAppearance()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        frame(now: now, scale: scale)
+        _ = frame(now: now, scale: scale)
         CATransaction.commit()
         guard let r = rowLayers["live"], r.draftClip.opacity > 0 else { return nil }
         return r.draftClip.convert(r.draftClip.bounds, to: layer)
     }
 
-    private func frame(now: Date, scale: CGFloat) {
+    /// 渲染一帧。返回静止停留时还要等多久再自动唤醒（不需要暂停或已隐藏时返回 nil）。
+    @discardableResult
+    private func frame(now: Date, scale: CGFloat) -> TimeInterval? {
         animator.begin(now)
         defer { animator.end() }
+        draftAnimating = false
         var d = model.dictation
         var phase = Dictation.phase(d, at: now)
         // 不在听写时，刚学到的词显示 5 秒
@@ -261,7 +315,7 @@ final class CapsuleView: NSView {
                 stop()
                 model.onIdle?()
             }
-            return
+            return nil
         }
         if rows.last?.key != key {
             for i in rows.indices { rows[i].entering = false }
@@ -287,8 +341,13 @@ final class CapsuleView: NSView {
         rows = rowPresence.filter { $0.0.entering || $0.1 > 0.01 }.map(\.0)
         rowSnapshots = rowSnapshots.filter { entry in rows.contains { $0.key == entry.key } }
 
+        // 每帧只算一次 VoiceMark 姿势（之前 rowSize 与 layoutRow 各调一次，把 8 条弹簧推进了双倍速度）
+        let livePose: VoiceMark.Pose? = key == "live"
+            ? VoiceMark.pose(animator, key: "mark", levels: d.levels, mode: markMode(phase))
+            : nil
+
         // 胶囊的大小跟着当前这一行走（Settle）
-        let size = rowSize(key, d, phase: phase)
+        let size = rowSize(key, d, phase: phase, livePose: livePose)
         let width = animator.animate("pill.width", to: size.width, VoiceStyle.settle, from: size.width)
         let height = animator.animate("pill.height", to: size.height, VoiceStyle.settle, from: size.height)
         let motion = pillEntering ? Self.pillEnter : Self.pillExit
@@ -306,7 +365,10 @@ final class CapsuleView: NSView {
             layers.container.opacity = Float(clamp01(p))
             layers.container.transform = scaleAround(CGPoint(x: rect.width / 2, y: rect.height / 2), rs, dy: 0)
             let (rowState, rowPhase) = rowSnapshots[row.key] ?? (d, phase)
-            layoutRow(row.key, layers, rowState, phase: rowPhase, size: rect.size, now: now)
+            let rowPose = row.key == "live"
+                ? (livePose ?? VoiceMark.pose(animator, key: "mark", levels: rowState.levels, mode: markMode(rowPhase)))
+                : nil
+            layoutRow(row.key, layers, rowState, phase: rowPhase, size: rect.size, now: now, livePose: rowPose)
         }
         // 「撤销」能点：「已记住」这一行在、而且基本进场了
         if key == "learned", pillShown, presence > 0.5, let button = rowLayers["learned"]?.undoButton.frame {
@@ -314,6 +376,17 @@ final class CapsuleView: NSView {
         } else {
             reportUndo(nil)
         }
+        // 计算静态结果/提示还要停留多久：动画收敛后暂停 CADisplayLink，到期单次唤醒
+        guard pillShown else { return nil }
+        if let learned {
+            return max(0.016, CapsuleModel.learnedVisible - now.timeIntervalSince(learned.at))
+        }
+        if key == "done", d.polishNote != nil, d.failure == nil {
+            let untilNote = Dictation.doneVisible - now.timeIntervalSince(d.changed)
+            if untilNote > 0 { return untilNote }
+        }
+        let rem = Dictation.remaining(d, at: now)
+        return rem > 0 ? rem : nil
     }
 
     private func reportUndo(_ frame: CGRect?) {
@@ -326,10 +399,14 @@ final class CapsuleView: NSView {
     // MARK: - 胶囊（kit.Pill）
 
     /// 圆角到底、表面色、1 pt 边、顶部 1 pt 内亮边、两层阴影。
+    /// 尺寸与深浅配色未变时跳过重建 3 个 CGPath 和阴影属性，避免 WindowServer 每帧重算高斯模糊。
     private func layoutPill(_ rect: CGRect, scale s: Double, dy: Double, opacity: Double) {
         pill.frame = rect
         pill.opacity = Float(clamp01(opacity))
         pill.transform = scaleAround(CGPoint(x: rect.width / 2, y: rect.height / 2), s, dy: dy)
+        let dark = resolvedDark ?? false
+        if let last = lastPillGeometry, last.size == rect.size, last.dark == dark { return }
+        lastPillGeometry = (rect.size, dark)
         let bounds = CGRect(origin: .zero, size: rect.size)
         let radius = rect.height / 2
         for layer in [farShadow, nearShadow, body, content] { layer.frame = bounds }
@@ -367,10 +444,10 @@ final class CapsuleView: NSView {
     }
 
     /// 某一行的胶囊尺寸（含内边距）。
-    private func rowSize(_ key: String, _ d: DictationState, phase: DictationPhase) -> CGSize {
+    private func rowSize(_ key: String, _ d: DictationState, phase: DictationPhase, livePose: VoiceMark.Pose?) -> CGSize {
         switch key {
         case "live":
-            let pose = VoiceMark.pose(animator, key: "mark", levels: d.levels, mode: markMode(phase))
+            let pose = livePose ?? VoiceMark.pose(animator, key: "mark", levels: d.levels, mode: markMode(phase))
             let w = VoiceMark.width(height: 20, pose: pose) + Self.gap + liveSlotWidth(d, phase: phase)
             return CGSize(width: Self.paddingLeft + w + Self.paddingRight, height: Self.pillHeight)
         case "done":
@@ -444,11 +521,11 @@ final class CapsuleView: NSView {
     }
 
     private func layoutRow(_ key: String, _ r: RowLayers, _ d: DictationState, phase: DictationPhase,
-                           size: CGSize, now: Date) {
+                           size: CGSize, now: Date, livePose: VoiceMark.Pose?) {
         let midY = size.height / 2
         switch key {
         case "live":
-            let pose = VoiceMark.pose(animator, key: "mark", levels: d.levels, mode: markMode(phase))
+            let pose = livePose ?? VoiceMark.pose(animator, key: "mark", levels: d.levels, mode: markMode(phase))
             let markWidth = VoiceMark.width(height: 20, pose: pose)
             r.mark.frame = CGRect(x: Self.paddingLeft, y: midY - 10, width: markWidth, height: 20)
             VoiceMark.apply(pose, height: 20, animator: animator, key: "mark", dot: r.dot, bars: r.bars,
@@ -482,12 +559,19 @@ final class CapsuleView: NSView {
 
     /// 文字区现在多宽（还没出字时是提示的宽度）。
     private func liveSlotWidth(_ d: DictationState, phase: DictationPhase) -> Double {
-        let text = Self.lineText(d)
+        let text = cachedLineText(d)
         if (phase == .preparing || phase == .listening) && text.isEmpty {
             return widen(d.sessionID, hintWidth(d))
         }
         let shown = text.isEmpty ? DictationCopy.transcribing : text
-        let full = shapedWidth(String(shown.suffix(Self.previewRunes)), bodyFont) + 1
+        let full: Double
+        if let cached = slotWidthCache, cached.text == shown {
+            full = cached.width
+        } else {
+            let w = shapedWidth(String(shown.suffix(Self.previewRunes)), bodyFont) + 1
+            slotWidthCache = (shown, w)
+            full = w
+        }
         let room = widen(d.sessionID, Self.slotStep * ((full + Self.slotHeadroom) / Self.slotStep).rounded(.up))
         return animator.value("draft.width") ?? room
     }
@@ -529,11 +613,12 @@ final class CapsuleView: NSView {
 
     /// 说话时：有草稿显示草稿，还没有就显示怎么结束（一个键帽和几个字，照豆包的「松手结束」）。
     private func listening(_ r: RowLayers, _ d: DictationState, x: Double, midY: Double, now: Date) {
-        let spoken = Self.lineText(d)
+        let spoken = cachedLineText(d)
         if !spoken.isEmpty {
             hintShown = false
             r.hint.opacity = 0
             let frame = typing.update(session: d.sessionID, text: spoken, final: !d.final.isEmpty, now: now)
+            if frame.animating { draftAnimating = true }
             draft(r, d.sessionID, frame, muted: 0, x: x, midY: midY, now: now)
             return
         }
@@ -562,17 +647,28 @@ final class CapsuleView: NSView {
     private func transcribing(_ r: RowLayers, _ d: DictationState, x: Double, midY: Double, now: Date) {
         r.hint.opacity = 0
         var frame = Typewriter.Frame(text: DictationCopy.transcribing)
-        let spoken = Self.lineText(d)
+        let spoken = cachedLineText(d)
         if !spoken.isEmpty {
             frame = typing.update(session: d.sessionID, text: spoken, final: true, now: now)
+            if frame.animating { draftAnimating = true }
         }
         draft(r, d.sessionID, frame, muted: 1, x: x, midY: midY, now: now)
+    }
+
+    private func cachedLineText(_ d: DictationState) -> String {
+        let raw = Dictation.text(d)
+        if let cached = lineTextCache, cached.raw == raw { return cached.line }
+        let line = Self.lineText(d)
+        lineTextCache = (raw, line)
+        return line
     }
 
     /// 草稿那一行显示的文字：换行换成空格。草稿只有一行，换行照画会画成第二行、叠在下面
     /// （微信体验渠道的草稿分段带换行，2026-11-14）。插入的文字不变
     static func lineText(_ d: DictationState) -> String {
-        Dictation.text(d).replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
+        let raw = Dictation.text(d)
+        if !raw.contains("\n") && !raw.contains("\r") { return raw }
+        return raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
     }
 
@@ -638,16 +734,87 @@ final class CapsuleView: NSView {
             }
             return (line, textOffsets)
         }
-        var (line, offsets) = compose(items(settledBefore: nil))
-        if shiftNow > 0, !frame.ghosts.isEmpty || !frame.widths.isEmpty { (line, offsets) = compose(items(settledBefore: shiftNow)) }
-        let ctLine = CTLineCreateWithAttributedString(line)
-        let full = Double(CTLineGetTypographicBounds(ctLine, nil, nil, nil)) + 1
+        let line: NSAttributedString
+        let full: Double
+        let xs: [Int: Double]
+        let isSteady = frame.alpha.isEmpty && frame.widths.isEmpty && frame.ghosts.isEmpty
+        if isSteady, let cached = draftLayoutCache,
+           cached.session == session, cached.text == frame.text, cached.ink.isEqual(ink) {
+            // 稳态滑动/等待帧：文字、颜色和逐字过渡都未变化，直接复用整行排版与字位置，零 CoreText 开销
+            line = cached.line
+            full = cached.full
+            xs = cached.xs
+        } else if frame.widths.isEmpty && frame.ghosts.isEmpty {
+            // 常规打字淡入帧（占说话期 >95%）：所有字符位置和行宽只取决于 (session, text)，
+            // 复用 CTLine 几何排版，用 1 次 NSMutableAttributedString + 仅改 1~4 个淡入字颜色代替每帧 80 次分配与 CoreText 重排
+            let geom: (windowText: String, utf16Offsets: [Int], full: Double, xs: [Int: Double])
+            if let cached = draftGeometryCache, cached.session == session, cached.text == frame.text, cached.window == window {
+                geom = (cached.windowText, cached.utf16Offsets, cached.full, cached.xs)
+            } else {
+                let windowText = String(chars[window...])
+                var utf16Offsets: [Int] = []
+                utf16Offsets.reserveCapacity(chars.count - window + 1)
+                var pos = 0
+                for idx in window..<chars.count {
+                    utf16Offsets.append(pos)
+                    pos += chars[idx].utf16.count
+                }
+                utf16Offsets.append(pos)
+                let baseLine = NSAttributedString(string: windowText, attributes: [.font: bodyFont, .foregroundColor: ink])
+                let ctLine = CTLineCreateWithAttributedString(baseLine)
+                let measuredFull = Double(CTLineGetTypographicBounds(ctLine, nil, nil, nil)) + 1
+                var measuredXs: [Int: Double] = [:]
+                measuredXs.reserveCapacity(max(0, chars.count - window))
+                for index in window..<chars.count {
+                    measuredXs[index] = Double(CTLineGetOffsetForStringIndex(ctLine, utf16Offsets[index - window], nil))
+                }
+                draftGeometryCache = (session, frame.text, window, windowText, utf16Offsets, measuredFull, measuredXs)
+                geom = (windowText, utf16Offsets, measuredFull, measuredXs)
+            }
+            if frame.alpha.isEmpty {
+                line = NSAttributedString(string: geom.windowText, attributes: [.font: bodyFont, .foregroundColor: ink])
+            } else {
+                let mutable = NSMutableAttributedString(string: geom.windowText, attributes: [.font: bodyFont, .foregroundColor: ink])
+                for (index, alpha) in frame.alpha where index >= window && index < chars.count {
+                    let local = index - window
+                    let start = geom.utf16Offsets[local]
+                    let length = geom.utf16Offsets[local + 1] - start
+                    if length > 0 {
+                        mutable.addAttribute(.foregroundColor, value: ink.withAlphaComponent(alpha),
+                                             range: NSRange(location: start, length: length))
+                    }
+                }
+                line = mutable
+            }
+            full = geom.full
+            xs = geom.xs
+            if isSteady {
+                draftLayoutCache = (session, frame.text, ink, line, full, xs)
+            } else {
+                draftLayoutCache = nil
+            }
+        } else {
+            let cutoff: Double? = (shiftNow > 0 && (!frame.ghosts.isEmpty || !frame.widths.isEmpty)) ? shiftNow : nil
+            let (composedLine, offsets) = compose(items(settledBefore: cutoff))
+            let ctLine = CTLineCreateWithAttributedString(composedLine)
+            let measuredFull = Double(CTLineGetTypographicBounds(ctLine, nil, nil, nil)) + 1
+            var measuredXs: [Int: Double] = [:]
+            measuredXs.reserveCapacity(max(0, chars.count - window))
+            for index in window..<chars.count {
+                if index - window < offsets.count {
+                    measuredXs[index] = Double(CTLineGetOffsetForStringIndex(ctLine, offsets[index - window], nil))
+                }
+            }
+            line = composedLine
+            full = measuredFull
+            xs = measuredXs
+            draftLayoutCache = nil
+        }
         let room = widen(session, Self.slotStep * ((full + Self.slotHeadroom) / Self.slotStep).rounded(.up))
         let hidden = max(0, full - room)
         /// 第 index 个字（整段文字里的位置）在这一行里的横坐标
         func position(_ index: Int) -> Double? {
-            guard index >= window, index - window < offsets.count else { return nil }
-            return Double(CTLineGetOffsetForStringIndex(ctLine, offsets[index - window], nil))
+            xs[index]
         }
         // 改了已经显示的字：左边第一个看得见的字钉住不动——它在新文字里挪了多少，滑动就跟着挪多少。
         // 改的地方在它左边（滑出去看不见了），看得见的字全都不动；改的地方在它右边，它左边本来就不动，
@@ -676,8 +843,6 @@ final class CapsuleView: NSView {
         let target = max(hidden, shiftHold?.value ?? 0)
         let lineWidth = animator.animate("draft.width", to: room, Self.glide)
         let shift = max(animator.animate("draft.shift", to: target, Self.glide), hidden - Self.maxLag)
-        var xs: [Int: Double] = [:]
-        for index in window..<chars.count { xs[index] = position(index) }
         drawnDraft = (session, frame.text, hidden, xs, shift)
         r.draftClip.frame = CGRect(x: x, y: midY - Self.lineHeight / 2, width: lineWidth, height: Self.lineHeight)
         r.draftText.update(line, at: CGPoint(x: -shift, y: Self.lineHeight / 2), width: full + Self.edgeFade,
@@ -769,7 +934,12 @@ final class CapsuleView: NSView {
     }
 
     private func width(_ string: String, _ font: NSFont) -> Double {
-        (string as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+        let key = "\(font.fontName)|\(font.pointSize)|\(string)"
+        if let cached = textWidthCache[key] { return cached }
+        let measured = (string as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+        if textWidthCache.count > 128 { textWidthCache.removeAll(keepingCapacity: true) }
+        textWidthCache[key] = measured
+        return measured
     }
 
     /// 整串排出来的宽度
@@ -868,6 +1038,7 @@ private final class RowLayers {
 /// 画一行文字的图层：内容变了才重画。
 private final class TextLayer: CALayer {
     private var text = NSAttributedString()
+    private var plainCache: (string: String, font: NSFont, color: NSColor, width: CGFloat)?
 
     override init() {
         super.init()
@@ -886,16 +1057,23 @@ private final class TextLayer: CALayer {
 
     /// 一种字体、一种颜色：左边在 point.x，竖直中心在 point.y。
     func update(_ string: String, _ font: NSFont, _ color: NSColor, at point: CGPoint, height: CGFloat) {
+        if let cached = plainCache, cached.string == string, cached.font == font, cached.color.isEqual(color) {
+            let frame = CGRect(x: point.x, y: point.y - height / 2, width: cached.width, height: height)
+            if self.frame != frame { self.frame = frame }
+            return
+        }
         let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let width = ceil(text.size().width) + 2
         update(text, at: point, width: width, height: height)
+        plainCache = (string, font, color, width)
     }
 
     func update(_ text: NSAttributedString, at point: CGPoint, width: CGFloat, height: CGFloat) {
         let frame = CGRect(x: point.x, y: point.y - height / 2, width: width, height: height)
         if self.frame != frame { self.frame = frame }
-        if !self.text.isEqual(to: text) {
+        if self.text !== text && !self.text.isEqual(to: text) {
             self.text = text
+            plainCache = nil
             // 测试读画了什么（CapsulePlaybackTests）
             setValue(text.string, forKey: "debugText")
             setNeedsDisplay()

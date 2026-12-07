@@ -165,10 +165,11 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
     /// 用回 App 包里的词库：删掉更新的词表和它编出来的词库，重新初始化
     func restoreBundled() {
         state = .idle
-        RimeEngine.wanxiang.replaceFiles {
+        // 英文表跟着词库：换回随 App 带的词库后重新生成
+        RimeEngine.wanxiang.replaceFiles({
             try? FileManager.default.removeItem(at: Self.dictsDirectory)
             Self.removeBuiltTables()
-        }
+        }, done: { WanxiangEnglish.refresh() })
         Log.engine.info("恢复内置的万象词库")
     }
 
@@ -226,10 +227,10 @@ final class RimeLexiconUpdater: NSObject, URLSessionDownloadDelegate {
                 }
                 let staged = work.appendingPathComponent("user", isDirectory: true)
                 let installed = Installed(updatedAt: release?.updatedAt ?? Date(), installedAt: Date())
-                RimeEngine.wanxiang.replaceFiles {
+                RimeEngine.wanxiang.replaceFiles({
                     Self.moveIn(staged: staged, installed: installed)
                     try? FileManager.default.removeItem(at: work)
-                }
+                }, done: { WanxiangEnglish.refresh() })
                 Log.engine.info("万象词库更新完成")
                 self.state = .upToDate
             }

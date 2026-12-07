@@ -459,9 +459,12 @@ final class VoicePage: SettingsPage {
     private var modelObserver: NSObjectProtocol?
     private var cloudObserver: NSObjectProtocol?
     private var speechObserver: NSObjectProtocol?
+    private var offlineObserver: NSObjectProtocol?
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        offlineObserver = NotificationCenter.default.addObserver(
+            forName: OfflineModels.didChange, object: nil, queue: .main) { [weak self] _ in self?.reload() }
         // 润色模型装好了、云端模型变了：刷新润色那一行的状态
         modelObserver = NotificationCenter.default.addObserver(
             forName: VoiceModels.didChange, object: nil, queue: .main) { [weak self] _ in self?.reload() }
@@ -476,6 +479,7 @@ final class VoicePage: SettingsPage {
         if let modelObserver { NotificationCenter.default.removeObserver(modelObserver) }
         if let cloudObserver { NotificationCenter.default.removeObserver(cloudObserver) }
         if let speechObserver { NotificationCenter.default.removeObserver(speechObserver) }
+        if let offlineObserver { NotificationCenter.default.removeObserver(offlineObserver) }
     }
 
     override func build() -> [NSView] {
@@ -516,12 +520,19 @@ final class VoicePage: SettingsPage {
         ]
     }
 
-    /// 识别方式：本机、添加的云端识别，或某个体验渠道。体验渠道第一次选时先弹说明。
+    /// 识别方式：本机、离线模型（微信、豆包，要先导入）、添加的云端识别。
     private func recognitionRow() -> NSView {
         let choice = config.voiceRecognizer
         let popUp = ActionPopUp()
         popUp.add(VoiceModelSpec.asr.title, selected: choice == .local) { [weak self] in
             self?.update { $0.voiceRecognizer = .local }
+        }
+        popUp.addSeparator()
+        popUp.addHeader("离线模型")
+        for model in OfflineModel.allCases {
+            popUp.add(model.title, selected: choice == .offline(model)) { [weak self] in
+                self?.update { $0.voiceRecognizer = .offline(model) }
+            }
         }
         popUp.addSeparator()
         popUp.addHeader("云端识别")
@@ -534,16 +545,13 @@ final class VoicePage: SettingsPage {
             // 下拉框先收起、这一页还原，再跳过去（跳走时这一页会被拿掉）
             DispatchQueue.main.async { CloudSpeechSheet.presentAdding() }
         }
-        popUp.addSeparator()
-        popUp.addHeader("体验（随时失效）")
-        for channel in TrialChannel.allCases {
-            popUp.add(channel.title, selected: choice == .trial(channel)) { [weak self] in self?.pickTrial(channel) }
-        }
         popUp.isEnabled = config.voice
         let status: String
         switch choice {
         case .local:
             status = VoiceService.modelReady ? "在本机识别，录音不上传 · 已就绪 ✓" : "先在「模型管理」里下载本机模型。"
+        case .offline(let model):
+            status = model.installed ? "在本机识别，录音不上传 · 已导入 ✓" : "先在「模型管理」里导入\(model.shortTitle)模型。"
         case .cloud(let id):
             if let model = CloudSpeech.shared.model(id: id) {
                 status = CloudSpeech.shared.apiKey(model) == nil ? "找不到密钥，请在「模型管理」里编辑它"
@@ -552,49 +560,24 @@ final class VoicePage: SettingsPage {
             } else {
                 status = "这个云端识别已经删掉了"
             }
-        case .trial(let channel):
-            status = "仅供体验，随时失效。录音会发到\(channel.vendor)的服务器。"
         }
         return SettingsKit.row(
             title: "识别方式", detail: status,
-            help: "本机：用「模型管理」里的本机模型，离线，录音不上传。\n\n"
-                + "云端识别：用你自己的 API 密钥调服务商的官方接口（在「模型管理」里添加），录音会发给服务商。\n\n"
-                + "体验渠道：调用输入法客户端的内部识别接口，不是官方开放接口，仅供体验，随时可能失效；录音会发到对应厂商。"
-                + "识别失败时，如果本机模型已下载，会改用本机识别这次的录音。",
+            help: "本机：用「模型管理」里下载的 Qwen3-ASR，离线，录音不上传。\n\n"
+                + "离线模型：微信、豆包输入法的官方离线语音模型，比 Qwen3-ASR 小得多、占内存少，离线，录音不上传。"
+                + "模型不随 WoType 提供，要你自己在「模型管理」里导入。\n\n"
+                + "云端识别：用你自己的 API 密钥调服务商的官方接口（在「模型管理」里添加），录音会发给服务商。"
+                + "云端识别失败时，如果本机模型已下载，会改用本机识别这次的录音。",
             icon: SettingsIcon(symbol: "waveform", color: .systemIndigo),
             accessory: popUp)
-    }
-
-    /// 选体验渠道：没同意过的先弹说明，取消就不换（下拉框还原）。
-    private func pickTrial(_ channel: TrialChannel) {
-        guard !config.voiceTrialAccepted.contains(channel.rawValue) else {
-            update { $0.voiceRecognizer = .trial(channel) }
-            return
-        }
-        guard let window = view.window else { return reload() }
-        let alert = NSAlert()
-        alert.messageText = "用「\(channel.title)」识别？"
-        alert.informativeText = "这是体验渠道：调用\(channel.title)客户端的内部识别接口，不是官方开放接口，"
-            + "仅供体验，随时可能失效。\n\n说话的录音会发到\(channel.vendor)的服务器。"
-            + "识别失败时，如果本机模型已下载，会改用本机识别这次的录音。"
-        alert.addButton(withTitle: "使用")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            guard response == .alertFirstButtonReturn else { return self.reload() }
-            self.update { config in
-                config.voiceTrialAccepted.append(channel.rawValue)
-                config.voiceRecognizer = .trial(channel)
-            }
-        }
     }
 
     /// 「语音输入」那一行的说明：在哪儿识别。
     static func recognitionSummary(_ choice: VoiceRecognizer) -> String {
         switch choice {
         case .local: "在本机识别，录音不上传。"
+        case .offline(let model): "用\(model.shortTitle)模型在本机识别，录音不上传。"
         case .cloud(let id): "用\(CloudSpeech.shared.model(id: id)?.provider.title ?? "云端")识别，录音会上传。"
-        case .trial(let channel): "用\(channel.title)识别（体验），录音会上传。"
         }
     }
 
@@ -932,11 +915,16 @@ final class AboutPage: SettingsPage {
                        help: "水杉词库 msime-dictionary，GPL-3.0，含雾凇拼音；二元、三元表来自中文维基百科，CC BY-SA 4.0。"),
                 credit("水杉整句模型", "chinese-ime-lm · Apache-2.0", "brain.head.profile", .systemPink,
                        "https://github.com/metasequoiaime/chinese-ime-lm"),
-                credit("万象拼音", "方案、词库和语法模型 · CC BY 4.0 · amzxyz", "character.book.closed.fill", .systemGreen,
+                credit("万象拼音", "方案和词库 · CC BY 4.0 · amzxyz", "character.book.closed.fill", .systemGreen,
                        "https://github.com/amzxyz/rime-wanxiang",
                        help: "万象引擎用的万象拼音方案和词库 rime-wanxiang（标准版），在线更新的词库 rime-wanxiang-data，"
-                           + "语法模型 RIME-LMDG，作者 amzxyz，CC BY 4.0。\n\n"
+                           + "作者 amzxyz，CC BY 4.0。\n\n"
                            + "Nova 的词库也来自万象：下载正式发布的 rime-wanxiang-zrm-fuzhu，在本机转成 Nova 的编码。"),
+                credit("WowType 整句增强模型", "万象的整句重排 · CC BY-SA 4.0", "brain.head.profile", .systemPink,
+                       "https://github.com/Gloridust/WowType",
+                       help: "万象引擎给整句重新排序用的字级语言模型 nnlm.bin，WowType（Gloridust/WowType）用 LCCC（MIT）"
+                           + "和中文维基百科（CC BY-SA 4.0）训练，按 CC BY-SA 4.0 发布，随 App 带，可以在设置里更新。"
+                           + "跑模型的代码照 WowType 的 nnlm.rs（MIT / Apache-2.0）改写。"),
                 credit("Nova 星语输入法", "拼音引擎 · GPL-3.0", "sparkles", .systemPurple,
                        "https://github.com/nova-ime/nova-macos",
                        help: "Nova 引擎用了 nova-macos 的输入方案、Lua 脚本和 GPT-2 插件 nova_lm（GPL-3.0），"

@@ -60,12 +60,18 @@ struct Typewriter {
     }
 
     private var session = ""
+    private var lastInputText = ""
     private var target: [Character] = []
     private var shown: Double = 0
     /// 每个已显示的字出现的时间（淡入用）
     private var at: [Date] = []
     /// 中间插进来的字开始撑开的时间（打在结尾的字是 nil）
     private var grows: [Date?] = []
+    /// 在此下标之前的所有已显示字符都已完成淡入与撑开，无需每帧重扫
+    private var settledUpTo = 0
+    /// 缓存上一帧切出的 text 字符串，避免 shown 未推进时每帧重新构造 String
+    private var cachedShownCount = -1
+    private var cachedShownText = ""
     /// 正在消失的字：位置、字、开始的时间、是不是换掉的
     private var removed: [(index: Int, character: Character, at: Date, replaced: Bool)] = []
     private var last = Date.distantPast
@@ -79,11 +85,15 @@ struct Typewriter {
             self.session = session
             last = now
         }
-        let target = Array(text)
-        if target != self.target {
-            realign(to: target, now: now)
+        if text != lastInputText {
+            lastInputText = text
+            let newTarget = Array(text)
+            if newTarget != self.target {
+                realign(to: newTarget, now: now)
+                self.target = newTarget
+                cachedShownCount = -1
+            }
         }
-        self.target = target
         var elapsed = now.timeIntervalSince(last)
         if elapsed < 0 || elapsed > 0.25 {
             // 卡住的帧、第一帧：只走一帧的量，不跳
@@ -102,32 +112,48 @@ struct Typewriter {
             grows.append(nil)
         }
         let count = Int(shown)
-        var frame = Frame(text: String(target[0..<count]), moved: justMoved, backlog: target.count - count,
+        if count != cachedShownCount {
+            cachedShownCount = count
+            cachedShownText = String(target[0..<count])
+        }
+        var frame = Frame(text: cachedShownText, moved: justMoved, backlog: target.count - count,
                           animating: count < target.count)
         justMoved = nil
-        for i in 0..<count {
+        if settledUpTo > count { settledUpTo = count }
+        var prefixSettled = true
+        for i in settledUpTo..<count {
             let age = now.timeIntervalSince(at[i])
-            if age < Self.fadeIn {
+            let fading = age < Self.fadeIn
+            if fading {
                 frame.alpha[i] = Self.fadeFrom + (1 - Self.fadeFrom) * age / Self.fadeIn
                 frame.animating = true
+                prefixSettled = false
             }
+            var growing = false
             if let started = grows[i] {
                 let p = now.timeIntervalSince(started) / Self.grow
                 if p < 1 {
                     frame.widths[i] = Self.easeOut(p)
                     frame.animating = true
+                    growing = true
+                    prefixSettled = false
                 } else {
                     grows[i] = nil
                 }
             }
+            if prefixSettled && !fading && !growing {
+                settledUpTo = i + 1
+            }
         }
-        removed.removeAll { now.timeIntervalSince($0.at) >= Self.fadeOut / 2 + Self.collapse }
-        for item in removed {
-            let age = now.timeIntervalSince(item.at)
-            let alpha = max(0, 1 - age / Self.fadeOut)
-            let width = item.replaced ? 0 : 1 - Self.easeOut(max(0, age - Self.fadeOut / 2) / Self.collapse)
-            frame.ghosts.append(Ghost(index: min(item.index, count), character: item.character, alpha: alpha, width: width))
-            frame.animating = true
+        if !removed.isEmpty {
+            removed.removeAll { now.timeIntervalSince($0.at) >= Self.fadeOut / 2 + Self.collapse }
+            for item in removed {
+                let age = now.timeIntervalSince(item.at)
+                let alpha = max(0, 1 - age / Self.fadeOut)
+                let width = item.replaced ? 0 : 1 - Self.easeOut(max(0, age - Self.fadeOut / 2) / Self.collapse)
+                frame.ghosts.append(Ghost(index: min(item.index, count), character: item.character, alpha: alpha, width: width))
+                frame.animating = true
+            }
         }
         return frame
     }
@@ -174,6 +200,8 @@ struct Typewriter {
         shown = min(Double(new.count), Double(j) + (shown - Double(Int(shown))))
         at = times
         grows = growing
+        settledUpTo = min(settledUpTo, common)
+        cachedShownCount = -1
         justMoved = moved
     }
 

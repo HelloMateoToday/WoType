@@ -175,8 +175,15 @@ final class CloudPolish {
     private static var keysURL: URL { Paths.userData.appendingPathComponent("cloud-keys.json") }
     /// 读进来的密钥（第一次用到时读文件）
     private var keys: [String: String]?
-    /// 每个模型接受的最低推理档（"" 是不支持这个参数）
-    private var reasoningFloor: [String: String] = [:]
+    /// 每个模型接受的最低推理档（"" 是不支持这个参数），持久化到 UserDefaults 避免重启后白耗一次 400 RTT
+    private static let reasoningFloorKey = "WoTypeCloudReasoningFloor"
+    private var reasoningFloor: [String: String] = UserDefaults.standard.dictionary(forKey: "WoTypeCloudReasoningFloor") as? [String: String] ?? [:]
+
+    private func rememberReasoningFloor(_ floor: String, for key: String) {
+        guard reasoningFloor[key] != floor else { return }
+        reasoningFloor[key] = floor
+        UserDefaults.standard.set(reasoningFloor, forKey: Self.reasoningFloorKey)
+    }
 
     // MARK: - 状态
 
@@ -403,7 +410,7 @@ final class CloudPolish {
             do {
                 let text = try await Self.openAIChat(base: base, key: apiKey, model: model, messages: messages,
                                                       maxTokens: maxTokens, effort: effort, openAI: provider == .openai)
-                if index > 0 || effort == nil { reasoningFloor[key] = effort ?? "" }
+                if index > 0 || effort == nil { rememberReasoningFloor(effort ?? "", for: key) }
                 return text
             } catch let error as HTTPError where error.status == 400 && effort != nil {
                 let message = error.body.lowercased()
@@ -457,7 +464,7 @@ final class CloudPolish {
                 let text = try await Self.openAIStream(base: base, key: apiKey, model: model, messages: messages,
                                                         maxTokens: maxTokens, effort: effort, openAI: provider == .openai,
                                                         onText: onText)
-                if index > 0 || effort == nil { reasoningFloor[key] = effort ?? "" }
+                if index > 0 || effort == nil { rememberReasoningFloor(effort ?? "", for: key) }
                 return text
             } catch let error as HTTPError where error.status == 400 && effort != nil {
                 let message = error.body.lowercased()
@@ -603,7 +610,11 @@ final class CloudPolish {
         let system = messages.filter { $0["role"] == "system" }.compactMap { $0["content"] }.joined(separator: "\n\n")
         let turns = messages.filter { $0["role"] != "system" }
         var body: [String: Any] = ["model": model, "max_tokens": maxTokens, "messages": turns, "stream": true]
-        if !system.isEmpty { body["system"] = system }
+        if !system.isEmpty {
+            body["system"] = system.count >= 512
+                ? [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]]
+                : system
+        }
         var req = request(url, key: key, anthropic: true)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -680,7 +691,12 @@ final class CloudPolish {
         let system = messages.filter { $0["role"] == "system" }.compactMap { $0["content"] }.joined(separator: "\n\n")
         let turns = messages.filter { $0["role"] != "system" }
         var body: [String: Any] = ["model": model, "max_tokens": maxTokens, "messages": turns]
-        if !system.isEmpty { body["system"] = system }
+        if !system.isEmpty {
+            // 静态系统提示词开启 Anthropic Prompt Caching，降低重复润色/翻译首字延迟与输入成本
+            body["system"] = system.count >= 512
+                ? [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]]
+                : system
+        }
         var req = request(url, key: key, anthropic: true)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

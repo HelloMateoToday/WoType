@@ -83,46 +83,66 @@ nonisolated struct RimeCustom: Equatable {
         -- 由 WoType 生成（RimeCustom.swift），手改会被覆盖
         local MARK = "\(learnedMark)"
         local LIMIT = 1000
+        local CACHE_CAP = 512
 
         local function init(env)
           local ok, system = pcall(Component.Translator, env.engine, "", "script_translator@wotype_system")
           env.system = ok and system or nil
-          env.known = {}
+          env.cache = {}
+          env.cache_n = 0
         end
 
-        -- 系统词库给这一段拼音出的词
-        local function known(env, cand)
+        -- 查系统词库里有没有 target：只拉满跨度候选（c._end == #sub），找到立即早停，并按拼音串跨按键缓存
+        local function in_system(env, cand, target)
           local context = env.engine.context
           local input = context.input
-          if env.input ~= input then
-            env.input = input
-            env.known = {}
+          local sub = input:sub(cand.start + 1, cand._end)
+          local seg = context.composition:back()
+          local entry = env.cache[sub]
+          if entry then
+            if entry.words[target] then return true end
+            if entry.done then return false end
+          else
+            if env.cache_n >= CACHE_CAP then
+              env.cache = {}
+              env.cache_n = 0
+            end
+            entry = { words = {}, done = false }
+            env.cache[sub] = entry
+            env.cache_n = env.cache_n + 1
           end
-          local key = cand.start .. ":" .. cand._end
-          local words = env.known[key]
-          if words then return words end
-          words = {}
-          env.known[key] = words
-          local range = Segment(cand.start, cand._end)
-          range.tags = context.composition:back().tags
-          local translation = env.system:query(input:sub(cand.start + 1, cand._end), range)
-          if translation then
-            local n = 0
-            for c in translation:iter() do
-              words[c.text] = true
-              n = n + 1
-              if n >= LIMIT then break end
+          local range = Segment(0, #sub)
+          range.tags = seg.tags
+          local translation = env.system:query(sub, range)
+          if not translation then
+            entry.done = true
+            return false
+          end
+          local n = 0
+          for c in translation:iter() do
+            -- script_translator 按跨度从长到短输出；跨度短于整段后不可能再命中整词，直接终止
+            if c._end < #sub then
+              entry.done = true
+              return false
+            end
+            entry.words[c.text] = true
+            if c.text == target then return true end
+            n = n + 1
+            if n >= LIMIT then
+              entry.done = true
+              return false
             end
           end
-          return words
+          entry.done = true
+          return false
         end
 
         local function func(translation, env)
           for cand in translation:iter() do
             local genuine = cand:get_genuine()
             if env.system and genuine.type == "user_phrase" then
-              local ok, words = pcall(known, env, cand)
-              if ok and not words[genuine.text] then cand.comment = MARK end
+              local ok, found = pcall(in_system, env, cand, genuine.text)
+              if ok and not found then cand.comment = MARK end
             end
             yield(cand)
           end

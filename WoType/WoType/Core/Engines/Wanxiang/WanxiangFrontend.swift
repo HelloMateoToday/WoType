@@ -2,7 +2,7 @@
 //  WanxiangFrontend.swift
 //  WoType
 //
-//  万象在界面上的部分：语法模型、词库两样资源，自动更新词库的开关，首页的日期快捷键（/rq）。
+//  万象在界面上的部分：整句模型、词库两样资源，自动更新词库的开关，首页的日期快捷键（/rq）。
 //  引擎本身是 RimeEngine.wanxiang（librime + 万象方案）。
 //
 
@@ -14,14 +14,12 @@ final class WanxiangFrontend: EngineFrontend {
 
     let info = EngineCatalog.wanxiang
     var engine: PinyinEngine { RimeEngine.wanxiang }
-    let resources: [EngineResource] = [WanxiangGrammar(), WanxiangLexicon()]
+    let resources: [EngineResource] = [WanxiangNnlm(), WanxiangLexicon()]
     var notifications: [Notification.Name] {
-        [RimeEngine.didLoad, WanxiangGrammarModel.didChange, RimeLexiconUpdater.didChange]
+        [RimeEngine.didLoad, WanxiangNnlmModel.didChange, RimeLexiconUpdater.didChange]
     }
 
-    func pageOpened() {
-        WanxiangGrammarModel.shared.refresh()
-    }
+    func pageOpened() {}
 
     /// 自定义词、快捷短语写进自定义短语（RimeCustom），变了就重新部署；没在用时下次初始化再写
     func customWordsSaved(_ words: [CustomWord]) { RimeEngine.wanxiang.refreshCustom() }
@@ -41,15 +39,13 @@ final class WanxiangFrontend: EngineFrontend {
         ]
     }
 
+    /// 万象不用下载东西：整句模型随 App 带
     func onboardingRows() -> (rows: [NSView], note: String) {
-        let grammar = WanxiangGrammarModel.shared
-        let note: String
-        switch grammar.state {
-        case .installed: note = "已经在用了。"
-        case .downloading: note = "下载在后台继续，可以先往下走。"
-        default: note = "不下也能打字，以后可以在设置 › 拼音引擎里下载。"
-        }
-        return ([ResourceRow.make(WanxiangGrammar(onboarding: true), confirm: nil, onboarding: true)], note)
+        let resource = resources[0]
+        let row = SettingsKit.row(title: resource.title, detail: "随 App 带，不用下载。", help: resource.help,
+                                  icon: SettingsIcon(symbol: resource.symbol, color: resource.tint),
+                                  accessory: Status("已就绪", ok: true))
+        return ([row], "选好就能用。")
     }
 
     func homeShortcuts(_ base: [Feature]) -> [Feature] {
@@ -72,56 +68,38 @@ final class WanxiangFrontend: EngineFrontend {
 
 // MARK: - 资源
 
-/// 万象的语法模型（约 400 MB，可选）：下载、检查更新、删除（WanxiangGrammarModel）
-final class WanxiangGrammar: EngineResource {
-    private let onboarding: Bool
-
-    init(onboarding: Bool = false) {
-        self.onboarding = onboarding
-    }
-
-    var title: String { onboarding ? "万象语法模型（可选）" : "语法模型" }
-    var symbol: String { onboarding ? "arrow.down.circle.fill" : "brain.head.profile" }
-    var tint: NSColor { onboarding ? .systemBlue : .systemPink }
-    let help = "万象的语法模型（CC BY 4.0），不随 App 带，要另外下载（约 400 MB）。不下也能打字，整句没有下了准。"
-    var installed: Bool {
-        if case .installed = WanxiangGrammarModel.shared.state { return true }
-        return false
-    }
+/// 万象的整句模型：WowType 的整句增强模型，随 App 带；检查、更新到 WowType 新发布的版本，更新过可以恢复内置的（WanxiangNnlmModel）
+final class WanxiangNnlm: EngineResource {
+    let title = "整句增强模型"
+    let symbol = "brain.head.profile"
+    let tint = NSColor.systemPink
+    let help = "WowType 训练的整句增强模型（CC BY-SA 4.0），随 App 带。给整句候选重新排序，长句的首选更准。"
+        + "WowType 发布了新版时可以在这里更新；更新后觉得不好用，可以在「⋯」里退回随 App 发布的版本。"
+    var installed: Bool { WanxiangNnlmModel.activeURL != nil }
 
     var state: ResourceState {
-        let model = WanxiangGrammarModel.shared
+        let model = WanxiangNnlmModel.shared
+        let updated = WanxiangNnlmModel.updated
+        let version = [WanxiangNnlmModel.activeVersion.map { "\($0) 版" } ?? "没有模型", updated ? "已更新" : "随 App 发布"]
+            .joined(separator: " · ")
+        let check = ResourceAction(title: "检查更新") { model.check() }
+        let more: [ResourceAction] = updated ? [
+            ResourceAction(title: "恢复内置版本…",
+                           confirm: ("恢复内置的整句模型？", "会删掉更新的那份，用回随 App 发布的版本。", "恢复")) {
+                model.restoreBundled()
+            },
+        ] : []
         switch model.state {
-        case .installed(let bytes):
-            let size = "\(bytes / 1_048_576) MB"
-            let check = ResourceAction(title: "检查更新") { model.checkForUpdate() }
-            let remove = ResourceAction(title: "删除…", confirm: ("删除语法模型？", "会释放约 \(bytes / 1_048_576) MB，整句没有现在准。以后可以重新下载。", "删除")) {
-                model.remove()
-            }
-            switch model.update {
-            case .available(let newBytes)?:
-                // 有新版时「更新」（约 400 MB，点了还要再确认一次）
-                return .idle(detail: "\(size) · 有新版（\(newBytes / 1_048_576) MB）",
-                             primary: ResourceAction(title: "更新", confirm: ("更新语法模型？", "会重新下载约 \(newBytes / 1_048_576) MB。下载完成前照常使用现在的模型。", "下载")) {
-                                 model.download()
-                             }, more: [remove])
-            case .checking?:
-                return .busy(detail: "\(size) · 正在检查…", progress: nil, cancel: nil)
-            case .upToDate?:
-                return .idle(detail: "\(size) · 已是最新", primary: check, more: [remove])
-            case .failed(let message)?:
-                return .idle(detail: "\(size) · 检查失败：\(message)", primary: check, more: [remove])
-            case nil:
-                return .idle(detail: "\(size) · 已下载", primary: check, more: [remove])
-            }
-        case .downloading(let written, let total):
-            return .busy(detail: total > 0 ? "正在下载 \(written * 100 / total)%（\(written / 1_048_576) / \(total / 1_048_576) MB）" : "正在连接…",
-                         progress: total > 0 ? Double(written) / Double(total) : nil) { model.cancel() }
-        case .missing:
-            return .idle(detail: onboarding ? "约 400 MB，按前后文给候选排序。" : "约 400 MB，下载后按上下文选词，整句更准。",
-                         primary: ResourceAction(title: "下载") { model.download() }, more: [])
-        case .failed:
-            return .idle(detail: "下载失败，请检查网络后重试。", primary: ResourceAction(title: "重试") { model.download() }, more: [])
+        case .idle: return .idle(detail: version, primary: check, more: more)
+        case .checking: return .busy(detail: "正在检查…", progress: nil, cancel: nil)
+        case .upToDate: return .idle(detail: version + " · 已是最新", primary: check, more: more)
+        case .available(let release):
+            return .idle(detail: version + " · 有 \(release.version) 版（\(max(release.bytes / 1_048_576, 1)) MB）",
+                         primary: ResourceAction(title: "更新") { model.update() }, more: more)
+        case .downloading(let progress):
+            return .busy(detail: "正在下载 \(Int(progress * 100))%", progress: progress) { model.cancel() }
+        case .failed(let message):
+            return .idle(detail: "更新失败：\(message)。现在的模型没有变。", primary: ResourceAction(title: "重试") { model.check() }, more: more)
         }
     }
 }

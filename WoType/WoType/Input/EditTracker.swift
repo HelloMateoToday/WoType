@@ -34,6 +34,9 @@ final class EditTracker {
         let start: Date
         var baseline = ""
         var last = ""
+        var lastLength = -1
+        var lastSelection = NSRange(location: NSNotFound, length: 0)
+        var unchangedTicks = 0
         var changed = Date()
         var failures = 0
     }
@@ -78,6 +81,28 @@ final class EditTracker {
         guard let client = InputController.current?.client(), ObjectIdentifier(client as AnyObject) == t.client else {
             return settle(reason: t.baseline.isEmpty ? "baseline" : "focus")
         }
+        // 建立基线后先查轻量级 length + selectedRange：长度和光标都没动时跳过高频 5000 字 attributedSubstring IPC
+        // （每 5 拍 / 2 秒兜底抽查一次，防止等长原地替换漏检；到期 settle 前也会再补读一次）
+        if !t.baseline.isEmpty {
+            let length = client.length()
+            if length < 0 || length > Self.maxField {
+                t.failures += 1
+                tracking = t
+                if t.failures >= Self.readFailures { settle(reason: "abandon") }
+                return
+            }
+            let selection = client.selectedRange()
+            let expiring = now.timeIntervalSince(t.changed) >= Self.idle || now.timeIntervalSince(t.start) >= Self.maxTrack
+            if length == t.lastLength && selection == t.lastSelection && !expiring && t.unchangedTicks < 4 {
+                t.unchangedTicks += 1
+                t.failures = 0
+                tracking = t
+                return
+            }
+            t.unchangedTicks = 0
+            t.lastLength = length
+            t.lastSelection = selection
+        }
         guard let text = Self.read(client) else {
             t.failures += 1
             tracking = t
@@ -89,6 +114,9 @@ final class EditTracker {
             if text.contains(t.inserted) {
                 t.baseline = text
                 t.last = text
+                t.lastLength = client.length()
+                t.lastSelection = client.selectedRange()
+                t.unchangedTicks = 0
                 t.changed = now
             } else if now.timeIntervalSince(t.start) > Self.baselineWait {
                 tracking = t

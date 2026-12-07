@@ -37,9 +37,29 @@ nonisolated enum AudioDevices {
         }
     }
 
-    /// UID 对应的设备（拔掉了就是 nil）。
+    /// UID 对应的设备（拔掉了就是 nil）。直接用 CoreAudio 的 UID 翻译属性，避免枚举全部设备并逐个查询通道和名称。
     static func device(uid: String) -> AudioDeviceID? {
-        inputs().first { $0.uid == uid }?.id
+        guard !uid.isEmpty else { return nil }
+        var cfUID: CFString = uid as CFString
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &cfUID) { uidPtr in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                uidPtr,
+                &size,
+                &deviceID
+            )
+        }
+        guard status == noErr, deviceID != kAudioObjectUnknown, inputChannels(deviceID) > 0 else { return nil }
+        return deviceID
     }
 
     private static func inputChannels(_ id: AudioDeviceID) -> Int {

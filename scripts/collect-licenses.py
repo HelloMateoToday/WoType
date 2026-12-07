@@ -10,7 +10,8 @@
 - licenses/librime/ 里的：万象引擎用的 librime 发布包和它静态链进去的库（发布包不带许可证）；
 - licenses/easydict/ 里的：划词翻译窗口照 Easydict 做的界面（GPL-3.0）；
 - licenses/lucide/ 里的：翻译窗口按钮用的 Lucide 图标（ISC，部分源自 Feather 的是 MIT）；
-- rust-crates.txt：链接进 libwotype_core.a 的每个 Rust crate 的名字、版本、许可和它自带的
+- licenses/voicekey/ 里的：离线识别小程序 wotype-asr 的推理代码来自 VoiceKey（Apache-2.0）；
+- rust-crates.txt：链接进 libwotype_core.a 和 wotype-asr 的每个 Rust crate 的名字、版本、许可和它自带的
   许可证全文（相同的全文只印一次）。水杉 macOS 版的第三方声明没有逐个列这些 crate，
   MIT、Apache-2.0 都要求随副本附上声明，所以这里自己生成。
 """
@@ -58,11 +59,11 @@ def cargo_metadata(manifest):
 
 
 def linked_packages(meta):
-    """从 wotype-core 出发，只走普通依赖（构建依赖、开发依赖、过程宏不进二进制）。"""
+    """从 wotype-core 和 wotype-asr 出发，只走普通依赖（构建依赖、开发依赖、过程宏不进二进制）。"""
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    root = next(p["id"] for p in meta["packages"] if p["name"] == "wotype-core")
-    seen, stack = set(), [root]
+    roots = [p["id"] for p in meta["packages"] if p["name"] in ("wotype-core", "wotype-asr")]
+    seen, stack = set(), list(roots)
     while stack:
         pid = stack.pop()
         if pid in seen:
@@ -74,7 +75,7 @@ def linked_packages(meta):
     result = []
     for pid in seen:
         package = packages[pid]
-        if pid == root:
+        if pid in roots:
             continue
         if all("proc-macro" in target["kind"] for target in package["targets"]):
             continue
@@ -146,7 +147,7 @@ def main():
     for name in rime_licenses:
         shutil.copyfile(os.path.join(librime, name), os.path.join(out, name))
     icon_licenses = []
-    for folder in ("easydict", "lucide"):
+    for folder in ("easydict", "lucide", "voicekey"):
         path = os.path.join(repo, "licenses", folder)
         for name in sorted(os.listdir(path)):
             shutil.copyfile(os.path.join(path, name), os.path.join(out, name))

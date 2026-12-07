@@ -54,6 +54,8 @@ stamp="$(cat data/rime/wanxiang/.release) / $(cat build/librime/VERSION)"
 if [[ -f "$OUT/.prebuilt" && "$(cat "$OUT/.prebuilt")" == "$stamp" ]]; then
   # Lua 不编译，每次照拷：fetch-wanxiang.sh 的修补改了也能带上
   rsync -a --delete data/rime/wanxiang/lua/ "$OUT/lua/"
+  # 和 Nova 共用的 Lua：句中英文
+  cp engine/rime/lua/*.lua "$OUT/lua/"
   exit 0
 fi
 
@@ -70,5 +72,6 @@ build/librime/bin/rime_deployer --build "$user" "$OUT" "$OUT/build" >"$user/depl
   exit 1
 }
 [[ -f "$OUT/build/wanxiang.table.bin" ]] || { echo "error: 预编译结果里没有 wanxiang.table.bin" >&2; exit 1; }
+cp engine/rime/lua/*.lua "$OUT/lua/"
 echo "$stamp" >"$OUT/.prebuilt"
 echo "万象方案预编译好了 → ${OUT}（$(du -sh "$OUT" | cut -f1)）"

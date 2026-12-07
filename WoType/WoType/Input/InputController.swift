@@ -22,15 +22,35 @@ class InputController: IMKInputController {
     /// 英文模式（单按 Shift 切换），所有输入框共用，和微信输入法一样。
     private static var asciiMode = false
 
+    /// 统一中间调度层（包在当前引擎会话外面，3 个引擎共享日期/时间动态候选与未登录英文兜底）
+    private static var middleware: SessionMiddleware?
+
+    private static func wrap(_ base: PinyinSession?) -> PinyinSession? {
+        guard let base else {
+            middleware = nil
+            return nil
+        }
+        if let existing = middleware, existing.base === base { return existing }
+        let wrapped = SessionMiddleware(wrapping: base)
+        middleware = wrapped
+        return wrapped
+    }
+
     /// 当前拼音引擎的会话（整个进程一个，切输入框只切焦点）。
     /// 刚启动还没准备好时为 nil，按键交给应用。打到一半时不重建
     private var session: PinyinSession? {
-        PinyinEngines.current.session(idle: lastMode == .idle)
+        Self.wrap(PinyinEngines.current.session(idle: lastMode == .idle))
+    }
+
+    private var openSession: PinyinSession? {
+        Self.wrap(PinyinEngines.current.openSession)
     }
     /// 编辑区里现在有没有内容（没有时不去清，免得有的应用把空的标记文字当成一次输入）。
     private var hasMarkedText = false
     /// 上一次交给应用的编辑区和光标：只移高亮、翻页时编辑区没变，不再设一遍（每键最贵的一步，约 5 ms）
     private var lastMarked: (text: NSAttributedString, caret: Int)?
+    /// 上一次组字时取到的编辑区起点矩形：只移高亮、翻页且候选窗开着时直接复用，省掉每键一次同步 IPC
+    private var lastCaretRect: NSRect?
     /// 上一次快照的模式：idle 时没在组字（可以重建会话、按标点时读光标前的字）。
     private var lastMode: Snapshot.Mode = .idle
     /// 数字后刚上屏的中文「，」「：」：英文写法、上屏后光标在哪。紧接着打数字时换成英文的（照微信输入法）
@@ -46,7 +66,10 @@ class InputController: IMKInputController {
     private struct ShiftPress {
         var client: ObjectIdentifier
         var selection: NSRange
+        var time: TimeInterval
     }
+    /// 单按 Shift 切中英的最长按住时间（秒）：按住犹豫太久再松开不算单按，避免误切（照微信输入法）
+    private static let shiftTapMaxDuration: TimeInterval = 0.45
     private static var shiftPress: ShiftPress?
     /// 单按 ⌃（候选翻译）：按下时只有 ⌃ 按着，松开前没按别的键
     private static var controlPress = false
@@ -102,9 +125,10 @@ class InputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         Self.current = self
+        lastCaretRect = nil
         Log.input.debug("激活 \(ObjectIdentifier(self).hashValue) app=\((sender as? IMKTextInput)?.bundleIdentifier() ?? "?", privacy: .public)")
         // 会话全进程共用：哪个输入框激活就给哪个焦点（系统可能先激活新的、再停用旧的）
-        PinyinEngines.current.openSession?.setFocused(true)
+        openSession?.setFocused(true)
         // 语音：先把录音准备好，按语音键时不丢开头的字
         if Settings.shared.config.voice { VoiceRecorder.shared.prepare() }
         // 按物理键位处理，Dvorak 等布局也能打拼音
@@ -114,10 +138,11 @@ class InputController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         // 失去焦点时清空编辑区，不往别的窗口上屏
         digitPunctuation = nil
+        lastCaretRect = nil
         Log.input.debug("停用 \(ObjectIdentifier(self).hashValue) 当前=\(Self.current === self)")
-        apply(PinyinEngines.current.openSession?.reset(commitPending: false), to: sender as? IMKTextInput)
+        apply(openSession?.reset(commitPending: false), to: sender as? IMKTextInput)
         if Self.current === self {
-            PinyinEngines.current.openSession?.setFocused(false)
+            openSession?.setFocused(false)
             CandidatePanel.shared.hide()
             SelectionTranslation.shared.focusLost()
         }
@@ -127,7 +152,7 @@ class InputController: IMKInputController {
 
     /// 系统要求立即结束输入（比如切到别的输入法）：已选的词和原始字母上屏，不丢字。
     override func commitComposition(_ sender: Any!) {
-        apply(PinyinEngines.current.openSession?.reset(commitPending: true), to: sender as? IMKTextInput)
+        apply(openSession?.reset(commitPending: true), to: sender as? IMKTextInput)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -139,6 +164,10 @@ class InputController: IMKInputController {
             return false
         }
         guard event.type == .keyDown else { return false }
+        // 自己为成对符号/快捷短语发出的左方向键：直接放行给目标应用，不进入输入法处理、不干扰修饰键状态
+        if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticCaretEventTag {
+            return false
+        }
         Self.shiftPress = nil
         Self.controlPress = false
         // 语音输入中：Esc 取消（吃掉）；别的键让这次语音作废，键照常处理
@@ -337,9 +366,12 @@ class InputController: IMKInputController {
         let id = ObjectIdentifier(client as AnyObject)
         if case .down(let alone) = edge {
             // 按下：只有 Shift（大写锁定不算）才可能是单按
-            Self.shiftPress = alone ? ShiftPress(client: id, selection: client.selectedRange()) : nil
+            Self.shiftPress = alone ? ShiftPress(client: id, selection: client.selectedRange(),
+                                                 time: ProcessInfo.processInfo.systemUptime) : nil
         } else if let press = Self.shiftPress {
             Self.shiftPress = nil
+            // 按住超过阈值再松开不算单按，避免想打大写犹豫后误切中英
+            guard ProcessInfo.processInfo.systemUptime - press.time < Self.shiftTapMaxDuration else { return }
             // Shift + 点击会改选区。只在同一个输入框、两次选区都有效时才比；
             // 换了输入框（Chrome 空白页）或者拿不到选区，就当没点
             let now = client.selectedRange()
@@ -439,21 +471,61 @@ class InputController: IMKInputController {
         Self.asciiMode.toggle()
         Log.input.info("单按 Shift：切到\(Self.asciiMode ? "英文" : "中文", privacy: .public)")
         // 打到一半切英文：已输入的字母原样上屏
-        if Self.asciiMode { apply(PinyinEngines.current.openSession?.commitRaw(), to: client) }
+        if Self.asciiMode { apply(openSession?.commitRaw(), to: client) }
         ModeToast.shared.show(Self.asciiMode ? "英" : "中", near: ClientGeometry.caretRect(client))
     }
 
     // MARK: - 编辑区、上屏、候选窗
 
-    /// 上屏后光标往左退 count 个 UTF-16 单位（快捷短语指定了光标位置）。照水杉的 MSIMEPositionCommittedCursor：
-    /// 在目标位置放一个空的编辑区再结束它，不用模拟按键，也就不要「辅助功能」权限。
-    /// end：上屏后光标该在的位置（上屏前的位置 + 上屏的长度）。不在上屏后读 selectedRange：那时读到的常常还是上屏前的
-    /// （2026-11-17 实测：空文档里按 ( 上屏「（）」后读到 0，应该是 2）
-    private func moveCaretBack(_ count: Int, end: Int, client: IMKTextInput) {
-        guard end >= count else { return }
+    /// 标记自己为光标回退合成的按键事件，避免 handle(_:client:) 再次截获
+    private static let syntheticCaretEventTag: Int64 = 0x574F5459 // "WOTY"
+
+    /// 算出字符串尾部 utf16Count 个 UTF-16 单位对应的视觉字符数（ArrowLeft 按字符移动）
+    private static func trailingCharacters(in text: String, utf16Count: Int) -> Int {
+        guard utf16Count > 0 else { return 0 }
+        var remaining = utf16Count
+        var count = 0
+        for ch in text.reversed() {
+            count += 1
+            remaining -= ch.utf16.count
+            if remaining <= 0 { break }
+        }
+        return count
+    }
+
+    /// 上屏后把光标往左退回到目标位置（成对符号补全、带光标标记的快捷短语）。
+    /// 照微信输入法做法：优先用独立的 privateState 事件源发送不带任何修饰键（flags=[]）的左方向键（←），
+    /// 避免物理 Shift 仍按着时变成 Shift+← 选中右括号；也不会触发任何虚假的 compositionstart/markedText，
+    /// 在 TextEdit、Chrome、Safari、Electron（Antigravity/VSCode/微信/飞书）和富文本编辑器里均不丢焦点、精准落位。
+    private func moveCaretBack(_ utf16Count: Int, text: String, start: Int, client: IMKTextInput) {
+        if AXIsProcessTrusted() {
+            let steps = Self.trailingCharacters(in: text, utf16Count: utf16Count)
+            guard steps > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10)) {
+                let source = CGEventSource(stateID: .privateState)
+                let keyCode = CGKeyCode(kVK_LeftArrow)
+                for _ in 0..<steps {
+                    if let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true) {
+                        down.flags = []
+                        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCaretEventTag)
+                        down.post(tap: .cghidEventTap)
+                    }
+                    if let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) {
+                        up.flags = []
+                        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCaretEventTag)
+                        up.post(tap: .cghidEventTap)
+                    }
+                }
+            }
+            return
+        }
+        Log.input.debug("moveCaretBack：未授予辅助功能权限，走无占位回退")
+        // 未授予辅助功能权限时安全兜底（绝不用非空占位建 markedText，避免 Chromium/Electron 残留未结束的 composition）
+        guard start != NSNotFound else { return }
+        let end = start + (text as NSString).length
+        guard end >= utf16Count else { return }
         client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
-                             replacementRange: NSRange(location: end - count, length: 0))
-        client.insertText("", replacementRange: notFound)
+                             replacementRange: NSRange(location: end - utf16Count, length: 0))
     }
 
     /// 数字后的「，」「：」换成英文的：光标还在刚上屏的地方、前一个字还是它才换（中间点过别处、删掉了就不换）
@@ -505,8 +577,9 @@ class InputController: IMKInputController {
             client.insertText(text, replacementRange: notFound)
             hasMarkedText = false
             lastMarked = nil
-            if snapshot.caretBack > 0, start != NSNotFound {
-                moveCaretBack(snapshot.caretBack, end: start + (text as NSString).length, client: client)
+            lastCaretRect = nil
+            if snapshot.caretBack > 0 {
+                moveCaretBack(snapshot.caretBack, text: text, start: start, client: client)
             }
         }
         guard snapshot.mode != .idle else {
@@ -515,6 +588,7 @@ class InputController: IMKInputController {
                 hasMarkedText = false
             }
             lastMarked = nil
+            lastCaretRect = nil
             CandidatePanel.shared.hide()
             return
         }
@@ -544,13 +618,20 @@ class InputController: IMKInputController {
         if snapshot.candidates.isEmpty {
             CandidatePanel.shared.hide()
         } else {
-            let caret = ClientGeometry.caretRect(client)
+            // 编辑区没变且候选窗已经开着（只移高亮、翻页、展开网格）：直接复用上次的光标矩形，少一次跨进程 IPC
+            let caretRect: NSRect
+            if unchanged, CandidatePanel.shared.isVisible, let cached = lastCaretRect {
+                caretRect = cached
+            } else {
+                caretRect = ClientGeometry.caretRect(client)
+                lastCaretRect = caretRect
+            }
             applyTimes.caret = lap()
-            CandidatePanel.shared.show(snapshot, caret: caret)
+            CandidatePanel.shared.show(snapshot, caret: caretRect)
             applyTimes.panel = lap()
             // 兼容性测试用：光标位置换成左上角原点的屏幕坐标（和 System Events 的窗口坐标一致）
-            let top = (NSScreen.screens.first?.frame.maxY ?? 0) - caret.maxY
-            Log.input.debug("光标 x=\(Int(caret.minX)) y=\(Int(top)) h=\(Int(caret.height)) app=\(client.bundleIdentifier() ?? "?", privacy: .public)")
+            let top = (NSScreen.screens.first?.frame.maxY ?? 0) - caretRect.maxY
+            Log.input.debug("光标 x=\(Int(caretRect.minX)) y=\(Int(top)) h=\(Int(caretRect.height)) app=\(client.bundleIdentifier() ?? "?", privacy: .public)")
         }
     }
 }

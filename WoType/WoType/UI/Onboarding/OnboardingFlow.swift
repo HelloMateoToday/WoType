@@ -15,7 +15,7 @@ nonisolated enum OnboardingStep: Int, CaseIterable {
     case enable
     /// 允许麦克风和辅助功能（语音、划词翻译、符号自动补全要用），可以先跳过
     case permissions
-    /// 选拼音引擎（EngineRegistry 里的所有引擎）；所选引擎要下载的东西在这一页下载（水杉的大模型、万象的语法模型可下可不下，Nova 的词库必须下）
+    /// 选拼音引擎（EngineRegistry 里的所有引擎）；所选引擎要下载的东西在这一页下载（水杉的大模型可下可不下，Nova 的词库必须下，万象不用下）
     case engine
     /// 试用区：打字和候选翻译
     case typing

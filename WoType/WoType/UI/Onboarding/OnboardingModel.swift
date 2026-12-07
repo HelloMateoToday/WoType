@@ -46,6 +46,7 @@ final class OnboardingModel {
             (local, Settings.didChange),
             (local, VoiceModels.didChange),
             (local, CloudSpeech.didChange),
+            (local, OfflineModels.didChange),
         ] + EngineRegistry.notifications.map { (local, $0) }
         for (center, name) in names {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -97,7 +98,7 @@ final class OnboardingModel {
         switch config.voiceRecognizer {
         case .local: next.recognitionReady = next.speechModelInstalled
         case .cloud: next.recognitionReady = next.hasCloudSpeech
-        case .trial: next.recognitionReady = true
+        case .offline(let model): next.recognitionReady = model.installed
         }
         next.microphoneGranted = Permissions.microphone == .granted
         next.accessibilityGranted = Permissions.accessibility

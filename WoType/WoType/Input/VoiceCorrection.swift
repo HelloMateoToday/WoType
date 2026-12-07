@@ -96,21 +96,117 @@ nonisolated enum VoiceCorrection {
 
     /// Qwen3 是不是把这次的热词表念了出来。只出现一个热词是热词在起作用，留着；
     /// 连着两个以上热词、占了整句或句首或句尾才算。标点不管，开头的「气声：」不算词。
+    /// 按首字分桶 + 预计算标量表 O(L + H)，避免原 O(H³ × L²) 嵌套枚举和逐字 String 分配。
     static func hotwordEcho(_ text: String, hotwords: [String]) -> Bool {
         guard hotwords.count >= 2, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let body = Array(stripBreathLabel(text).unicodeScalars)
-        guard hasSpeech(body[...]) else { return false }
-        let terms = hotwords.map { Array($0.unicodeScalars) }
-        for i in 0..<terms.count {
-            for j in stride(from: i + 2, through: terms.count, by: 1) {
-                let slice = Array(terms[i..<j])
-                if exactSlice(body, slice) || prefixSlice(body, slice) || suffixSlice(body, slice) { return true }
+        let n = body.count
+        guard n > 0 else { return false }
+
+        var gap = [Bool](repeating: false, count: n)
+        var lowerBody = [Unicode.Scalar](repeating: " ", count: n)
+        for i in 0..<n {
+            gap[i] = isGap(body[i])
+            lowerBody[i] = lowerScalar(body[i])
+        }
+        var nextSpeech = [Int](repeating: n, count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            nextSpeech[i] = gap[i] ? nextSpeech[i + 1] : i
+        }
+        let firstSpeech = nextSpeech[0]
+        guard firstSpeech < n else { return false }
+
+        struct PreparedTerm {
+            let scalars: [Unicode.Scalar]
+            let isCJK: Bool
+        }
+        var terms: [PreparedTerm] = []
+        terms.reserveCapacity(hotwords.count)
+        var buckets: [Unicode.Scalar: [Int]] = [:]
+        for (idx, hw) in hotwords.enumerated() {
+            let raw = Array(hw.unicodeScalars)
+            let lowered = raw.map(lowerScalar)
+            let isCJK = raw.first.map { VoicePCM.isCJKText($0) && !isCJKPunct($0) } ?? false
+            terms.append(PreparedTerm(scalars: lowered, isCJK: isCJK))
+            if let first = lowered.first {
+                buckets[first, default: []].append(idx)
+            }
+        }
+
+        func matchTerm(at start: Int, term: [Unicode.Scalar]) -> Int? {
+            var si = start, ti = 0
+            while ti < term.count {
+                if term[ti].properties.isWhitespace {
+                    guard si < n, body[si].properties.isWhitespace else { return nil }
+                    while ti < term.count, term[ti].properties.isWhitespace { ti += 1 }
+                    while si < n, body[si].properties.isWhitespace { si += 1 }
+                    continue
+                }
+                guard si < n, lowerBody[si] == term[ti] else { return nil }
+                si += 1
+                ti += 1
+            }
+            return si
+        }
+
+        /// 从 start 起尝试连续匹配 terms[firstIdx], terms[firstIdx + 1], ...
+        /// suffixOnly 为 true 时要求匹配到整句语音末尾（不再有非 gap 字符）。
+        func matchChain(at start: Int, firstIdx: Int, suffixOnly: Bool) -> Bool {
+            var pos = start
+            var idx = firstIdx
+            var matched = 0
+            while idx < terms.count {
+                let term = terms[idx]
+                if term.scalars.isEmpty { return false }
+                if matched > 0 {
+                    let afterGap = nextSpeech[pos]
+                    if afterGap != pos {
+                        pos = afterGap
+                    } else if !terms[idx - 1].isCJK || !term.isCJK {
+                        return false
+                    }
+                }
+                guard let nextPos = matchTerm(at: pos, term: term.scalars) else { return false }
+                matched += 1
+                pos = nextPos
+                let atBoundary = pos == n || gap[pos]
+                if matched >= 2, atBoundary {
+                    if !suffixOnly || nextSpeech[pos] == n { return true }
+                }
+                if !atBoundary {
+                    // 没遇到边界时，只有紧接着的下一个热词也是 CJK 且能直接接上，链条才能继续
+                    guard idx + 1 < terms.count, term.isCJK, terms[idx + 1].isCJK else { return false }
+                }
+                idx += 1
+            }
+            return false
+        }
+
+        // 1. 整句或句首复读（从第一个非标点空白处起）
+        if let candidates = buckets[lowerBody[firstSpeech]] {
+            for idx in candidates where idx + 1 < terms.count {
+                if matchChain(at: firstSpeech, firstIdx: idx, suffixOnly: false) { return true }
+            }
+        }
+        // 2. 句尾复读（start 之前至少有一个非标点空白字符，且匹配到句尾）
+        if firstSpeech + 1 < n {
+            for start in (firstSpeech + 1)..<n {
+                guard let candidates = buckets[lowerBody[start]] else { continue }
+                for idx in candidates where idx + 1 < terms.count {
+                    if matchChain(at: start, firstIdx: idx, suffixOnly: true) { return true }
+                }
             }
         }
         return false
     }
 
-    private typealias Scalars = ArraySlice<Unicode.Scalar>
+    private static func lowerScalar(_ s: Unicode.Scalar) -> Unicode.Scalar {
+        let v = s.value
+        if v >= 0x41 && v <= 0x5A { return Unicode.Scalar(v + 32)! }
+        if v < 0x80 { return s }
+        let mapped = s.properties.lowercaseMapping.unicodeScalars
+        return mapped.count == 1 ? mapped.first! : s
+    }
 
     private static func stripBreathLabel(_ text: String) -> String {
         var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,77 +217,6 @@ nonisolated enum VoiceCorrection {
         }
         return body
     }
-
-    private static func exactSlice(_ text: [Unicode.Scalar], _ terms: [[Unicode.Scalar]]) -> Bool {
-        guard let rest = consume(skipGaps(text[...]), terms) else { return false }
-        return !hasSpeech(skipGaps(rest))
-    }
-
-    private static func prefixSlice(_ text: [Unicode.Scalar], _ terms: [[Unicode.Scalar]]) -> Bool {
-        guard let rest = consume(skipGaps(text[...]), terms) else { return false }
-        return hasSpeech(rest)
-    }
-
-    private static func suffixSlice(_ text: [Unicode.Scalar], _ terms: [[Unicode.Scalar]]) -> Bool {
-        for start in 0..<text.count where hasSpeech(text[..<start]) {
-            if let rest = consume(text[start...], terms), !hasSpeech(skipGaps(rest)) { return true }
-        }
-        return false
-    }
-
-    private static func consume(_ text: Scalars, _ terms: [[Unicode.Scalar]]) -> Scalars? {
-        var rest = text
-        for (i, term) in terms.enumerated() {
-            if term.isEmpty { return nil }
-            if i > 0 {
-                let skipped = skipGaps(rest)
-                if skipped.count != rest.count {
-                    rest = skipped
-                } else if !cjkTerm(terms[i - 1]) || !cjkTerm(term) {
-                    return nil
-                }
-            }
-            guard let next = matchTerm(rest, term) else { return nil }
-            guard let r = next.first else {
-                rest = next
-                continue
-            }
-            if isGap(r) {
-                rest = next
-                continue
-            }
-            if i + 1 < terms.count, cjkTerm(term), cjkTerm(terms[i + 1]), matchTerm(next, terms[i + 1]) != nil {
-                rest = next
-                continue
-            }
-            return nil
-        }
-        return rest
-    }
-
-    /// 不分大小写比，词里的空白对上文字里的任意空白。
-    private static func matchTerm(_ text: Scalars, _ term: [Unicode.Scalar]) -> Scalars? {
-        var si = text.startIndex, ti = 0
-        while ti < term.count {
-            if term[ti].properties.isWhitespace {
-                guard si < text.endIndex, text[si].properties.isWhitespace else { return nil }
-                while ti < term.count, term[ti].properties.isWhitespace { ti += 1 }
-                while si < text.endIndex, text[si].properties.isWhitespace { si += 1 }
-                continue
-            }
-            guard si < text.endIndex, String(text[si]).lowercased() == String(term[ti]).lowercased() else { return nil }
-            si += 1
-            ti += 1
-        }
-        return text[si...]
-    }
-
-    private static func cjkTerm(_ term: [Unicode.Scalar]) -> Bool {
-        guard let r = term.first else { return false }
-        return VoicePCM.isCJKText(r) && !isCJKPunct(r)
-    }
-
-    private static func skipGaps(_ text: Scalars) -> Scalars { text.drop(while: isGap) }
 
     /// 空白、标点、符号
     private static func isGap(_ r: Unicode.Scalar) -> Bool {
@@ -204,6 +229,4 @@ nonisolated enum VoiceCorrection {
             return false
         }
     }
-
-    private static func hasSpeech(_ text: Scalars) -> Bool { text.contains { !isGap($0) } }
 }

@@ -5,7 +5,7 @@
 #   scripts/fetch-wanxiang.sh
 #
 # 版本和校验值写死在下面，升级时一起改。可以重复运行：已经解好、版本对得上就跳过。
-# 语法模型（wanxiang-lts-zh-hans.gram，约 400 MB）不在这里，App 里按需下载。
+# 不用万象的语法模型：整句由 WowType 的整句增强模型重排（scripts/fetch-nnlm.sh）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

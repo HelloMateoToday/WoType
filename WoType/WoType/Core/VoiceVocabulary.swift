@@ -91,12 +91,18 @@ final class VoiceVocabulary {
     private(set) var entries: [VocabularyEntry]
     /// 错误写法的索引（词条变了才重建）
     private(set) var index: VocabularyIndex
+    /// 热词缓存（词条、频次或使用时间变了才失效，避免每次按语音键全量校验 + O(N log N) 排序）
+    private var cachedHotwords: [String]?
+    /// 小写错误写法 → entries 下标索引（recall / learn 避免 O(N) 线性 lowercased 扫描）
+    private var sourceIndices: [String: [Int]] = [:]
 
     private init() {
         entries = Self.load()
         index = VocabularyIndex(Self.replacements(entries))
-        // 早先只在 custom.tsv 里的自定义词：补上热词词条
-        let missing = CustomWords.load().map(\.word).filter { word in !entries.contains { $0.from.isEmpty && $0.to == word } }
+        rebuildSourceIndices()
+        // 早先只在 custom.tsv 里的自定义词：补上热词词条（Set 去重 O(N+M)）
+        let existing = Set(entries.lazy.filter(\.from.isEmpty).map(\.to))
+        let missing = CustomWords.load().map(\.word).filter { !existing.contains($0) }
         if !missing.isEmpty {
             // custom.tsv 里新的在前，词条里新的在后
             entries += missing.reversed().compactMap { word in
@@ -106,20 +112,47 @@ final class VoiceVocabulary {
         }
     }
 
+    private func rebuildSourceIndices() {
+        var map: [String: [Int]] = [:]
+        map.reserveCapacity(entries.count)
+        for (i, entry) in entries.enumerated() where !entry.from.isEmpty {
+            map[entry.from.lowercased(), default: []].append(i)
+        }
+        sourceIndices = map
+    }
+
     private static func load() -> [VocabularyEntry] {
         guard let data = try? Data(contentsOf: fileURL) else { return [] }
         return (try? JSONDecoder().decode([VocabularyEntry].self, from: data)) ?? []
     }
 
-    private func save() {
-        index = VocabularyIndex(Self.replacements(entries))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        do {
-            try FileManager.default.createDirectory(at: Paths.userData, withIntermediateDirectories: true)
-            try encoder.encode(entries).write(to: Self.fileURL, options: .atomic)
-        } catch {
-            Log.engine.error("词库保存失败：\(error.localizedDescription, privacy: .public)")
+    private var deferredSave: DispatchWorkItem?
+
+    private func save(rebuildIndex: Bool = true, deferred: Bool = false) {
+        cachedHotwords = nil
+        if rebuildIndex {
+            index = VocabularyIndex(Self.replacements(entries))
+            rebuildSourceIndices()
+        }
+        deferredSave?.cancel()
+        deferredSave = nil
+        let snapshot = entries
+        let write = {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            do {
+                try FileManager.default.createDirectory(at: Paths.userData, withIntermediateDirectories: true)
+                try encoder.encode(snapshot).write(to: Self.fileURL, options: .atomic)
+            } catch {
+                Log.engine.error("词库保存失败：\(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if deferred {
+            let work = DispatchWorkItem { DispatchQueue.global(qos: .utility).async(execute: write) }
+            deferredSave = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+        } else {
+            write()
         }
     }
 
@@ -196,16 +229,18 @@ final class VoiceVocabulary {
     @discardableResult
     func learn(from: String, to: String, now: Date = Date()) -> (outcome: LearnOutcome, id: String?) {
         let time = Int64(now.timeIntervalSince1970)
+        let fromKey = from.lowercased()
+        let toKey = to.lowercased()
         var result: (LearnOutcome, String?)
-        if let i = entries.firstIndex(where: { Self.sameSource($0.from, from) && $0.to == to }) {
+        if let i = sourceIndices[fromKey]?.first(where: { entries[$0].to == to }) {
             entries[i].uses += 1
             entries[i].used = time
             result = (.reinforced, entries[i].id)
-        } else if let i = entries.firstIndex(where: { Self.sameSource($0.from, to) && $0.to == from }) {
+        } else if let i = sourceIndices[toKey]?.first(where: { entries[$0].to == from }) {
             guard entries[i].origin == .edit else { return (.kept, nil) }
             result = (.reverted, entries[i].id)
             entries.remove(at: i)
-        } else if let i = entries.firstIndex(where: { Self.sameSource($0.from, from) }) {
+        } else if let i = sourceIndices[fromKey]?.first {
             guard entries[i].origin == .edit else { return (.kept, nil) }
             entries[i].to = to
             entries[i].uses = 1
@@ -218,7 +253,7 @@ final class VoiceVocabulary {
             result = (.added, entry.id)
         }
         prune(now: now)
-        save()
+        save(rebuildIndex: true, deferred: true)
         return result
     }
 
@@ -247,6 +282,7 @@ final class VoiceVocabulary {
     /// 这次听写给识别模型的热词（hotwords.go 的 ASRHotwords）：只给正确写法，不给错误写法。
     /// 用户加的在前，学到的在后，再按用过的次数、最近用过的时间排；最多 64 个、连空格 2048 字。
     func hotwords() -> [String] {
+        if let cachedHotwords { return cachedHotwords }
         let ranked = entries.filter(Self.hotwordEligible).sorted { a, b in
             let ea = a.origin == .user && a.hotword, eb = b.origin == .user && b.hotword
             if ea != eb { return ea }
@@ -267,20 +303,24 @@ final class VoiceVocabulary {
             size += n
             if out.count == Self.maxHotwords { break }
         }
+        cachedHotwords = out
         return out
     }
 
-    /// 替换生效了的词条记一次（memory.go 的 Recall）。
+    /// 替换生效了的词条记一次（memory.go 的 Recall）：不改变替换规则，不重建索引，后台防抖写盘。
     func recall(_ fired: [VocabularyReplacement]) {
         guard !fired.isEmpty else { return }
         let now = Int64(Date().timeIntervalSince1970)
+        var changed = false
         for f in fired {
-            if let i = entries.firstIndex(where: { Self.sameSource($0.from, f.from) && $0.to == f.to }) {
+            if let i = sourceIndices[f.from.lowercased()]?.first(where: { entries[$0].to == f.to }) {
                 entries[i].recalls += 1
                 entries[i].used = now
+                changed = true
             }
         }
-        save()
+        guard changed else { return }
+        save(rebuildIndex: false, deferred: true)
     }
 
     // MARK: - 规则
@@ -414,7 +454,7 @@ nonisolated struct VocabularyIndex: Sendable {
                        in index: [Unicode.Scalar: [Pattern]]? = nil) -> Pattern? {
         for p in (index ?? from)[lower[k]] ?? [] {
             let end = k + p.scalars.count
-            guard end <= lower.count, Array(lower[k..<end]) == p.scalars else { continue }
+            guard end <= lower.count, lower[k..<end].elementsEqual(p.scalars) else { continue }
             if Self.boundary(text, k, end) { return p }
         }
         return nil

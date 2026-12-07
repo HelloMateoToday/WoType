@@ -12,6 +12,7 @@
 //    -6 到 +12 dB，只放大 WoType 录到的声音，不改系统的输入音量）。
 //
 
+import Accelerate
 import AVFoundation
 import AudioToolbox
 import CoreAudio
@@ -36,8 +37,12 @@ final class VoiceRecorder {
     private var engineDevice = ""
     private var recording = false
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
-    /// 录音线程上凑不满一帧的零头
-    private let remainder = OSAllocatedUnfairLock(initialState: [Float]())
+    /// 录音线程上凑不满一帧的零头（带读指针，避免每帧 removeFirst 搬移内存）
+    private struct RemainderBuffer: Sendable {
+        var samples: [Float] = []
+        var head = 0
+    }
+    private let remainder = OSAllocatedUnfairLock(initialState: RemainderBuffer())
 
     static var authorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
@@ -81,15 +86,25 @@ final class VoiceRecorder {
             Log.input.error("麦克风格式不支持：\(format.description, privacy: .public)")
             return false
         }
-        remainder.withLock { $0 = [] }
+        remainder.withLock {
+            $0.samples.removeAll(keepingCapacity: true)
+            $0.head = 0
+        }
         let remainder = remainder
         let target = target
         let gain = Float(pow(10, Double(Settings.shared.config.voiceGain) / 20))
+        // 录音线程复用单个重采样输出缓冲，避免每 20ms 分配新的 AVAudioPCMBuffer
+        let initialCap = AVAudioFrameCount(max(512, Int(1024.0 * target.sampleRate / format.sampleRate) + 64))
+        var reusableOut = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: initialCap)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            // 录音线程：转格式、切成 20 ms 一帧
+            // 录音线程：转格式、SIMD 增益裁剪、切成 20 ms 一帧
             let ratio = target.sampleRate / format.sampleRate
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
-            guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+            if reusableOut == nil || reusableOut!.frameCapacity < capacity {
+                reusableOut = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+            }
+            guard let out = reusableOut else { return }
+            out.frameLength = 0
             var supplied = false
             var error: NSError?
             converter.convert(to: out, error: &error) { _, status in
@@ -101,18 +116,30 @@ final class VoiceRecorder {
                 status.pointee = .haveData
                 return buffer
             }
-            guard error == nil, let channel = out.floatChannelData?[0] else { return }
-            var converted = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+            let count = Int(out.frameLength)
+            guard error == nil, count > 0, let channel = out.floatChannelData?[0] else { return }
             if gain != 1 {
-                for i in converted.indices { converted[i] = max(-1, min(1, converted[i] * gain)) }
+                var g = gain
+                var lo: Float = -1.0
+                var hi: Float = 1.0
+                vDSP_vsmul(channel, 1, &g, channel, 1, vDSP_Length(count))
+                vDSP_vclip(channel, 1, &lo, &hi, channel, 1, vDSP_Length(count))
             }
-            let samples = converted
+            let rawSamples = UnsafeBufferPointer(start: channel, count: count)
             let frames: [[Float]] = remainder.withLock { rest in
-                rest.append(contentsOf: samples)
+                rest.samples.append(contentsOf: rawSamples)
                 var frames: [[Float]] = []
-                while rest.count >= Self.frameSamples {
-                    frames.append(Array(rest.prefix(Self.frameSamples)))
-                    rest.removeFirst(Self.frameSamples)
+                while rest.samples.count - rest.head >= Self.frameSamples {
+                    let end = rest.head + Self.frameSamples
+                    frames.append(Array(rest.samples[rest.head..<end]))
+                    rest.head = end
+                }
+                if rest.head == rest.samples.count {
+                    rest.samples.removeAll(keepingCapacity: true)
+                    rest.head = 0
+                } else if rest.head >= 4096 {
+                    rest.samples.removeFirst(rest.head)
+                    rest.head = 0
                 }
                 return frames
             }
@@ -120,7 +147,9 @@ final class VoiceRecorder {
             Task { @MainActor in
                 frames.forEach { frame in
                     self?.onFrame?(frame)
-                    self?.onMonitor?(VoiceRecorder.level(frame))
+                    if let monitor = self?.onMonitor {
+                        monitor(VoiceRecorder.level(frame))
+                    }
                 }
             }
         }
@@ -144,23 +173,33 @@ final class VoiceRecorder {
         guard recording, let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        engine.prepare()
         recording = false
         let rest = remainder.withLock { rest -> [Float] in
-            defer { rest = [] }
-            return rest
+            defer {
+                rest.samples.removeAll(keepingCapacity: true)
+                rest.head = 0
+            }
+            return rest.head < rest.samples.count ? Array(rest.samples[rest.head...]) : []
         }
         // 排在录音线程已经送出的帧后面，顺序不乱
         if !rest.isEmpty { Task { @MainActor in self.onFrame?(rest) } }
+        // 把 engine.prepare() 挪到下一轮事件循环，不抢占松键后立即启动 finalize() 的关键路径
+        Task { @MainActor [weak self] in
+            guard let self, !self.recording, self.engine === engine else { return }
+            engine.prepare()
+        }
     }
 
     /// 一帧的音量（0~1）：Arion application/dictation.go 的 Level，RMS 换成 dBFS，-60~-10 映射到 0~1。
     nonisolated static func level(_ samples: [Float]) -> Float {
         guard !samples.isEmpty else { return 0 }
-        var sum: Double = 0
-        for s in samples { sum += Double(s) * Double(s) }
-        let rms = (sum / Double(samples.count)).squareRoot()
-        let db = 20 * log10(rms + 1e-9)
+        var rms: Float = 0
+        samples.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                vDSP_rmsqv(base, 1, &rms, vDSP_Length(buf.count))
+            }
+        }
+        let db = 20 * log10(Double(rms) + 1e-9)
         return Float(max(0, min(1, (db + 60) / 50)))
     }
 }

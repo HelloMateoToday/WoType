@@ -51,7 +51,7 @@ actor Polisher {
     private var directory: String?
     private var loading: Task<ModelContainer, Error>?
     private var tasks: [String: Task<Void, Never>] = [:]
-    /// 按「最后一条用户消息之前的消息」存的前缀，最多 4 个（几个场景、选同音词），先进先出
+    /// 按「最后一条用户消息之前的消息」存的前缀，最多 8 个（不同场景、han/mixed/latin 路由、选同音词），先进先出
     private var prefixes: [String: PromptPrefix] = [:]
     private var prefixOrder: [String] = []
 
@@ -186,7 +186,7 @@ actor Polisher {
     private func store(_ prefix: PromptPrefix, for key: String) {
         prefixes[key] = prefix
         prefixOrder.append(key)
-        while prefixOrder.count > 4 {
+        while prefixOrder.count > 8 {
             prefixes[prefixOrder.removeFirst()] = nil
         }
     }

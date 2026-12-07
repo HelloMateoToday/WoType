@@ -14,7 +14,7 @@
 //
 //  云端识别：用户自己的 API 密钥（现在有 xAI），每个一行，右边「测试」和「⋯」（编辑、删除），
 //  添加和编辑用 CloudSpeechSheet。
-//  最后是体验渠道：输入法客户端的内部识别接口，仅供体验，随时失效；每个一行，右边「测试」（连上并握手）。
+//  离线识别：微信、豆包输入法的官方离线语音模型，不随 App 带，用户自己「导入…」；导入后 ⋯ 里在访达中显示、删除。
 //
 
 import AppKit
@@ -29,9 +29,12 @@ final class ModelsPage: SettingsPage {
 
     private var modelObserver: NSObjectProtocol?
     private var speechObserver: NSObjectProtocol?
+    private var offlineObserver: NSObjectProtocol?
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        offlineObserver = NotificationCenter.default.addObserver(
+            forName: OfflineModels.didChange, object: nil, queue: .main) { [weak self] _ in self?.reload() }
         speechObserver = NotificationCenter.default.addObserver(
             forName: CloudSpeech.didChange, object: nil, queue: .main) { [weak self] _ in self?.reload() }
         // 本机模型的下载进度、装好了：刷新这一页
@@ -43,12 +46,13 @@ final class ModelsPage: SettingsPage {
     deinit {
         if let modelObserver { NotificationCenter.default.removeObserver(modelObserver) }
         if let speechObserver { NotificationCenter.default.removeObserver(speechObserver) }
+        if let offlineObserver { NotificationCenter.default.removeObserver(offlineObserver) }
     }
 
     override func build() -> [NSView] {
         let add = SettingButton(title: "添加", symbol: "plus") { [weak self] in self?.present(nil) }
         let models = CloudPolish.shared.models
-        return localModels() + [
+        return localModels() + offlineModels() + [
             SectionHeader(title: "云端模型", accessory: add),
             models.isEmpty ? emptyCard() : SettingsKit.card(models.map(row), separatorInset: SettingsKit.rowInset),
             SettingsKit.sectionTitle("高级"), SettingsKit.card([reasoningRow()]),
@@ -59,9 +63,6 @@ final class ModelsPage: SettingsPage {
             SettingsKit.card(CloudSpeech.shared.models.isEmpty ? [speechEmptyRow()] : CloudSpeech.shared.models.map(speechRow),
                              separatorInset: SettingsKit.rowInset),
             footnote("语音识别用你自己的 API 密钥，录音会发给服务商。在「语音输入 › 识别方式」里选用。"),
-            SettingsKit.sectionTitle("体验渠道"),
-            SettingsKit.card([trialWarningRow()] + TrialChannel.allCases.map(trialRow), separatorInset: SettingsKit.rowInset),
-            footnote("在「语音输入 › 识别方式」里选用。选用后说话的录音会发到对应厂商的服务器。"),
         ]
     }
 
@@ -135,47 +136,75 @@ final class ModelsPage: SettingsPage {
         }
     }
 
-    // MARK: - 体验渠道
+    // MARK: - 离线识别
 
-    private func trialWarningRow() -> NSView {
-        SettingsKit.row(title: "仅供体验，随时失效",
-                        detail: "调用输入法客户端的内部识别接口，不是官方开放接口，可能随时不能用。",
-                        icon: SettingsIcon(symbol: "exclamationmark.triangle.fill", color: .systemOrange))
+    /// 「离线识别」分组：微信、豆包的离线模型各一行。
+    private func offlineModels() -> [NSView] {
+        [SettingsKit.sectionTitle("离线识别"),
+         SettingsKit.card(OfflineModel.allCases.map(offlineRow), separatorInset: SettingsKit.rowInset),
+         footnote("模型不随 WoType 提供，要你自己准备官方文件。导入时选文件或放着它们的文件夹，WoType 会自己找出来。在「语音输入 › 识别方式」里选用。")]
     }
 
-    /// 一个体验渠道：说明是「录音发到谁 · 用没用 · 测试结果」，右边「测试」。
-    private func trialRow(_ channel: TrialChannel) -> NSView {
-        let key = VoiceRecognizer.trial(channel).name
-        var parts: [DetailPart] = [("录音发到\(channel.vendor) · ", .secondaryLabelColor, nil)]
-        let inUse = config.voiceRecognizer == .trial(channel)
-        parts.append((inUse ? "正在用于语音输入" : "未使用", .secondaryLabelColor, nil))
-        if testing.contains(key) {
-            parts.append((" · 测试中…", .secondaryLabelColor, nil))
-        } else if let result = results[key] {
-            parts.append((" · " + result.text, result.ok ? .systemGreen : .systemRed, nil))
+    private func offlineRow(_ model: OfflineModel) -> NSView {
+        let models = OfflineModels.shared
+        let inUse = config.voiceRecognizer == .offline(model)
+        var parts: [DetailPart] = []
+        let accessory: NSView
+        if models.importing.contains(model) {
+            parts.append(("正在导入…", .secondaryLabelColor, nil))
+            accessory = SettingsKit.spinner()
+        } else if model.installed {
+            parts.append(("\(SettingsKit.size(model.installedBytes)) · " + (inUse ? "正在用于语音输入" : "已导入，未使用"),
+                          .secondaryLabelColor, nil))
+            // 导入的不是测过的那一版：能载入，识别效果没测过
+            if model.untested { parts.append((" · 版本未经测试", .systemOrange, nil)) }
+            accessory = SettingsKit.resourceAccessory(nil, more: [
+                ("在访达中显示", { NSWorkspace.shared.activateFileViewerSelecting([model.directory]) }),
+                ("重新导入…", { [weak self] in self?.pickFiles(for: model) }),
+                ("删除…", { [weak self] in self?.confirmRemove(model) }),
+            ])
+        } else {
+            parts.append((model.detail, .secondaryLabelColor, nil))
+            if let failure = models.failures[model] {
+                parts.append((" · 导入失败：" + failure, .systemRed, nil))
+            }
+            accessory = SettingsKit.resourceAccessory(SettingButton(title: "导入…") { [weak self] in self?.pickFiles(for: model) })
         }
-        let test = SettingButton(title: "测试") { [weak self] in self?.runTrialTest(channel) }
-        test.isEnabled = !testing.contains(key)
-        let row = SettingsKit.row(title: channel.title, detail: parts.map(\.text).joined(), accessory: test)
+        let row = SettingsKit.row(title: model.title, detail: parts.map(\.text).joined(), help: model.help, accessory: accessory)
         Self.style(row, parts)
         return row
     }
 
-    private func runTrialTest(_ channel: TrialChannel) {
-        let key = VoiceRecognizer.trial(channel).name
-        testing.insert(key)
-        results[key] = nil
-        reload()
-        Task {
-            do {
-                let elapsed = try await channel.test()
-                let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-                results[key] = (true, String(format: "✓ 连接正常，%.1f 秒", seconds))
-            } catch {
-                results[key] = (false, "✗ " + error.localizedDescription)
-            }
-            testing.remove(key)
-            reload()
+    private func pickFiles(for model: OfflineModel) {
+        Self.importOffline(model, on: view.window)
+    }
+
+    /// 选文件导入离线模型（新手引导也用）。
+    static func importOffline(_ model: OfflineModel, on window: NSWindow?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.message = model.pickPrompt
+        panel.prompt = "导入"
+        panel.canChooseFiles = true
+        // 文件、几个文件、文件夹都行：OfflineModels 往里面找几层，按内容认出要的文件
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            OfflineModels.shared.importFiles(panel.urls, for: model)
+        }
+    }
+
+    private func confirmRemove(_ model: OfflineModel) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "删除「\(model.title)」？"
+        alert.informativeText = "会删掉导入的 \(SettingsKit.size(model.installedBytes)) 模型文件，要用时得重新导入。"
+            + (config.voiceRecognizer == .offline(model) ? "语音输入正在用它，删除后要在「语音输入」里换一种识别方式。" : "")
+        alert.addButton(withTitle: "删除").hasDestructiveAction = true
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { OfflineModels.shared.remove(model) }
         }
     }
 

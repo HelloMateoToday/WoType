@@ -2,7 +2,20 @@
 //! 返回需要的字节数（不含结尾的 0），缓冲区不够时只写能放下的完整的字、调用方加大了再调一次。
 
 use crate::polish::{self, Scene};
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, CStr};
+use std::sync::Mutex;
+
+#[derive(PartialEq, Eq)]
+struct PrepareCacheKey {
+    source: String,
+    scene: String,
+    compounds: bool,
+    context: BTreeMap<String, String>,
+}
+
+/// 缓存最近一次 prepare 的结果：apply 时如果参数完全一致直接复用，避免把 32KB 上下文与音素索引重算第二遍。
+static LAST_PREPARATION: Mutex<Option<(PrepareCacheKey, polish::spelling::Preparation)>> = Mutex::new(None);
 
 unsafe fn text<'a>(ptr: *const c_char) -> &'a str {
     if ptr.is_null() {
@@ -108,8 +121,31 @@ pub unsafe extern "C" fn wotype_polish_spelling_prepare(
     capacity: usize,
 ) -> usize {
     let Some(lexicon) = polish::spelling::lexicon() else { return write("", out, capacity) };
+    let source_str = text(source);
+    let scene_str = text(scene);
+    let compounds_flag = compounds != 0;
     let context = spelling_context(screen, before, after, history, terms);
-    let p = lexicon.prepare(text(source), context, text(scene), compounds != 0);
+    let key = PrepareCacheKey {
+        source: source_str.to_string(),
+        scene: scene_str.to_string(),
+        compounds: compounds_flag,
+        context: context.clone(),
+    };
+    let p = {
+        let cached = LAST_PREPARATION.lock().ok().and_then(|g| {
+            g.as_ref().and_then(|(k, v)| if *k == key { Some(v.clone()) } else { None })
+        });
+        match cached {
+            Some(v) => v,
+            None => {
+                let computed = lexicon.prepare(source_str, context, scene_str, compounds_flag);
+                if let Ok(mut guard) = LAST_PREPARATION.lock() {
+                    *guard = Some((key, computed.clone()));
+                }
+                computed
+            }
+        }
+    };
     let hypotheses = p
         .hypotheses
         .iter()
@@ -124,7 +160,7 @@ pub unsafe extern "C" fn wotype_polish_spelling_prepare(
     write(&json, out, capacity)
 }
 
-/// 按模型的选择替换。参数和 prepare 一样（重新列一遍候选，结果相同），choices 是一行一个「id<TAB>keep|replace」。
+/// 按模型的选择替换。优先复用上次 prepare 的缓存，缓存未命中才重新计算；choices 是一行一个「id<TAB>keep|replace」。
 /// 选择不完整、不合规矩时返回 usize::MAX（不写）。
 #[no_mangle]
 pub unsafe extern "C" fn wotype_polish_spelling_apply(
@@ -141,8 +177,21 @@ pub unsafe extern "C" fn wotype_polish_spelling_apply(
     capacity: usize,
 ) -> usize {
     let Some(lexicon) = polish::spelling::lexicon() else { return usize::MAX };
+    let source_str = text(source);
+    let scene_str = text(scene);
+    let compounds_flag = compounds != 0;
     let context = spelling_context(screen, before, after, history, terms);
-    let p = lexicon.prepare(text(source), context, text(scene), compounds != 0);
+    let key = PrepareCacheKey {
+        source: source_str.to_string(),
+        scene: scene_str.to_string(),
+        compounds: compounds_flag,
+        context: context.clone(),
+    };
+    let p = LAST_PREPARATION
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|(k, v)| if *k == key { Some(v.clone()) } else { None }))
+        .unwrap_or_else(|| lexicon.prepare(source_str, context, scene_str, compounds_flag));
     let choices = text(choices)
         .lines()
         .filter_map(|line| line.split_once('\t'))

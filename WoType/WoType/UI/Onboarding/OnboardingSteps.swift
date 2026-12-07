@@ -508,19 +508,19 @@ final class OnboardingStepView: NSView {
             })
         guard config.voice else { return [SettingsKit.card([toggle])] }
 
-        // 识别方式：本机模型、云端识别（下一步添加）、免费体验（微信、豆包、千问输入法的识别，选了就算看过说明）
+        // 识别方式：本机模型、云端识别（下一步添加）、微信/豆包的离线模型（在这一步导入）
         let recognizer = config.voiceRecognizer
         let kind = switch recognizer {
         case .local: 0
         case .cloud: 1
-        case .trial: 2
+        case .offline: 2
         }
-        let recognition = SettingSegments(labels: ["本机模型", "云端识别", "免费体验"], selected: kind) { index in
+        let recognition = SettingSegments(labels: ["本机模型", "云端识别", "微信/豆包"], selected: kind) { index in
             Settings.shared.update { config in
                 switch index {
                 case 0: config.voiceRecognizer = .local
                 case 1: config.voiceRecognizer = .cloud(config.cloudSpeechModels.first?.id ?? "")
-                default: Self.pickTrial(.wetype, in: &config)
+                default: config.voiceRecognizer = .offline(OfflineModel.allCases.first { $0.installed } ?? .wechat)
                 }
             }
         }
@@ -532,14 +532,15 @@ final class OnboardingStepView: NSView {
             recognitionNote = "在 Mac 上识别，离线、录音不上传。要下载约 \(Self.gigabytes(VoiceModelSpec.asr.approxBytes)) 的模型。"
         case .cloud:
             recognitionNote = "用 xAI 等服务商识别，要你自己的 API 密钥，录音会发到服务商。下一步添加。"
-        case .trial(let channel):
-            let channels = TrialChannel.allCases
-            let picker = SettingPopUp(items: channels.map(\.title), selected: channels.firstIndex(of: channel) ?? 0) { index in
-                Settings.shared.update { Self.pickTrial(channels[index], in: &$0) }
+        case .offline(let model):
+            let models = OfflineModel.allCases
+            let picker = SettingPopUp(items: models.map(\.shortTitle), selected: models.firstIndex(of: model) ?? 0) { index in
+                Settings.shared.update { $0.voiceRecognizer = .offline(models[index]) }
             }
-            recognitionRows.append(SettingsKit.row(title: "用谁的识别", icon: SettingsIcon(symbol: "gift.fill", color: .systemOrange),
+            recognitionRows.append(SettingsKit.row(title: "用哪个模型", icon: SettingsIcon(symbol: "cpu", color: .systemGreen),
                                                    accessory: picker))
-            recognitionNote = "不用密钥。录音会发到\(channel.vendor)的服务器，仅供体验，随时可能失效。"
+            recognitionRows.append(offlineImportRow(model))
+            recognitionNote = "在 Mac 上识别，离线、录音不上传，比本机模型小得多。模型要你自己准备官方文件再导入（点「?」看要哪些）。"
         }
 
         // 润色和语音翻译：同一个本机模型（Qwen3.5-2B）或同一组 AI 服务商，一起选
@@ -572,10 +573,23 @@ final class OnboardingStepView: NSView {
         ] + permissionReminder(context.model.state)
     }
 
-    /// 选一个免费体验渠道：引导里说明写在页面上，选了就算看过（设置里第一次选时弹的那个说明不再弹）
-    static func pickTrial(_ channel: TrialChannel, in config: inout Config) {
-        config.voiceRecognizer = .trial(channel)
-        if !config.voiceTrialAccepted.contains(channel.rawValue) { config.voiceTrialAccepted.append(channel.rawValue) }
+    /// 离线模型导入了没有，没有的话一个「导入…」。
+    private func offlineImportRow(_ model: OfflineModel) -> NSView {
+        let models = OfflineModels.shared
+        let detail: String
+        let accessory: NSView
+        if models.importing.contains(model) {
+            detail = "正在导入…"
+            accessory = SettingsKit.spinner()
+        } else if model.installed {
+            detail = model.untested ? "已导入 ✓（版本未经测试）" : "已导入 ✓"
+            accessory = SettingButton(title: "重新导入…") { [weak self] in ModelsPage.importOffline(model, on: self?.window) }
+        } else {
+            detail = models.failures[model].map { "导入失败：" + $0 } ?? "还没导入"
+            accessory = SettingButton(title: "导入…") { [weak self] in ModelsPage.importOffline(model, on: self?.window) }
+        }
+        return SettingsKit.row(title: model.title, detail: detail, help: model.help,
+                               icon: SettingsIcon(symbol: "square.and.arrow.down", color: .systemBlue), accessory: accessory)
     }
 
     // MARK: - 9 下载模型
@@ -970,7 +984,7 @@ final class LiveSection: NSStackView {
         orientation = .vertical
         alignment = .leading
         spacing = 12
-        let names = [OnboardingModel.didChange, Settings.didChange, VoiceModels.didChange, CloudSpeech.didChange]
+        let names = [OnboardingModel.didChange, Settings.didChange, VoiceModels.didChange, CloudSpeech.didChange, OfflineModels.didChange]
             + EngineRegistry.notifications
         for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

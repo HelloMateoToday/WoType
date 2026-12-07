@@ -107,6 +107,7 @@
 				18BAE6D13007860400332C29 /* Copy lexicon data */,
 				18BAE7203007860400332C29 /* Embed librime */,
 				18BAE6F03007860400332C29 /* Build WoType Voice */,
+				18BAE7303007860400332C29 /* Embed wotype-asr */,
 			);
 			buildRules = (
 			);
@@ -284,6 +285,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "\"$PROJECT_DIR/../scripts/build-voice.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"\n";
+		};
+		18BAE7303007860400332C29 /* Embed wotype-asr */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed wotype-asr";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$PROJECT_DIR/../scripts/embed-asr.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -464,7 +484,7 @@
 				);
 				DEAD_CODE_STRIPPING = YES;
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../build/rust/$(CONFIGURATION)";
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwotype_core",
@@ -525,7 +545,7 @@
 				);
 				DEAD_CODE_STRIPPING = YES;
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../build/rust/$(CONFIGURATION)";
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwotype_core",

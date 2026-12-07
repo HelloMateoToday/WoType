@@ -535,11 +535,21 @@ final class CandidateView: NSView {
         var size = box(result)
         if size.height > maxHeight {
             let attributes = text.attributes(at: 0, effectiveRange: nil)
-            var characters = Array(text.string)
-            while characters.count > 1, size.height > maxHeight {
-                characters.removeLast(max(1, characters.count / 20))
-                result = NSAttributedString(string: String(characters) + "…", attributes: attributes)
-                size = box(result)
+            let characters = Array(text.string)
+            var lo = 1, hi = characters.count - 1
+            result = NSAttributedString(string: String(characters[0]) + "…", attributes: attributes)
+            size = box(result)
+            while lo <= hi {
+                let mid = (lo + hi) / 2
+                let candidate = NSAttributedString(string: String(characters[..<mid]) + "…", attributes: attributes)
+                let candidateSize = box(candidate)
+                if candidateSize.height <= maxHeight {
+                    result = candidate
+                    size = candidateSize
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
             }
         }
         return (result, NSSize(width: width, height: size.height))
@@ -548,17 +558,24 @@ final class CandidateView: NSView {
     /// 折行最多几行
     private static let maxWrapLines = 3
 
-    /// 宽度超过 maxWidth 时从末尾去掉字，补上「…」。
+    /// 宽度超过 maxWidth 时二分截断并补上「…」（O(log L) 次测量，避免长候选 O(L²) 卡顿）。
     private func truncated(_ text: NSAttributedString, to maxWidth: CGFloat) -> NSAttributedString {
         guard text.size().width > maxWidth, text.length > 1 else { return text }
         let attributes = text.attributes(at: 0, effectiveRange: nil)
-        var characters = Array(text.string)
-        while characters.count > 1 {
-            characters.removeLast()
-            let candidate = NSAttributedString(string: String(characters) + "…", attributes: attributes)
-            if candidate.size().width <= maxWidth { return candidate }
+        let characters = Array(text.string)
+        var lo = 1, hi = characters.count - 1
+        var best = NSAttributedString(string: String(characters[0]) + "…", attributes: attributes)
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let candidate = NSAttributedString(string: String(characters[..<mid]) + "…", attributes: attributes)
+            if candidate.size().width <= maxWidth {
+                best = candidate
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
         }
-        return NSAttributedString(string: String(characters) + "…", attributes: attributes)
+        return best
     }
 
     /// 放右边的控件（∨ / ∧），返回横排时占的宽度（没有控件时是 0）。

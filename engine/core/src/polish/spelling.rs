@@ -249,20 +249,32 @@ impl Lexicon {
         Some(combinations.into_iter().map(|p| p.join(" ")).collect())
     }
 
-    /// 两段汉字逐字读音相同（tones 为 false 时不分声调）。
+    /// 两段汉字逐字读音相同（tones 为 false 时不分声调）；零堆分配。
     fn matches(&self, a: &str, b: &str, tones: bool) -> bool {
-        let (ar, br): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-        if ar.len() != br.len() {
-            return false;
-        }
-        let strip = |s: &str| if tones { s.to_string() } else { s.trim_end_matches(|c: char| ('0'..='5').contains(&c)).to_string() };
-        ar.iter().zip(&br).all(|(x, y)| {
-            let (xs, ys) = (self.readings.get(x), self.readings.get(y));
-            match (xs, ys) {
-                (Some(xs), Some(ys)) => xs.iter().any(|x| ys.iter().any(|y| strip(x) == strip(y))),
-                _ => false,
+        let mut ac = a.chars();
+        let mut bc = b.chars();
+        loop {
+            match (ac.next(), bc.next()) {
+                (Some(x), Some(y)) => {
+                    let (Some(xs), Some(ys)) = (self.readings.get(&x), self.readings.get(&y)) else {
+                        return false;
+                    };
+                    let ok = if tones {
+                        xs.iter().any(|rx| ys.iter().any(|ry| rx == ry))
+                    } else {
+                        xs.iter().any(|rx| {
+                            let tx = toneless(rx);
+                            ys.iter().any(|ry| tx == toneless(ry))
+                        })
+                    };
+                    if !ok {
+                        return false;
+                    }
+                }
+                (None, None) => return true,
+                _ => return false,
             }
-        })
+        }
     }
 
     /// 列候选（Prepare / PrepareContextual）。compounds 时（润色用的就是这个）英文按字母拼起来也算候选。
@@ -279,99 +291,155 @@ impl Lexicon {
         let mut hypotheses: Vec<Hypothesis> = Vec::new();
         let phonetic = scene == "work" || scene == "prompt";
         if phonetic || compounds {
-            let mut ids = Vec::new();
-            let mut phones: HashMap<String, Option<HashSet<String>>> = HashMap::new();
-            for id in IDENTIFIER.find_iter(&screen) {
-                let id = id.as_str();
-                let p = parts(id).unwrap_or_default();
-                if compounds || p.len() >= 2 {
-                    ids.push(id.to_string());
+            // 先看 source 里有没有英文连续词；纯中文听写直接跳过 32KB 屏幕标识符扫描与 CMUdict 音素组合
+            let spoken_runs: Vec<_> = SPOKEN.find_iter(source).collect();
+            if !spoken_runs.is_empty() {
+                let mut ids: Vec<&str> = Vec::new();
+                let mut phones: HashMap<&str, Option<HashSet<String>>> = HashMap::new();
+                for id in IDENTIFIER.find_iter(&screen) {
+                    let id = id.as_str();
+                    let p = parts(id).unwrap_or_default();
+                    if compounds || p.len() >= 2 {
+                        ids.push(id);
+                    }
+                    if phonetic && p.len() >= 2 {
+                        phones.entry(id).or_insert_with(|| self.phones(&p));
+                    }
                 }
-                if phonetic && p.len() >= 2 {
-                    phones.insert(id.to_string(), self.phones(&p));
-                }
-            }
-            let ids = unique(ids);
-            for run in SPOKEN.find_iter(source) {
-                let words: Vec<_> = WORDS.find_iter(run.as_str()).map(|w| (w.start(), w.end())).collect();
-                for n in 2..=words.len().min(6) {
-                    for i in 0..=words.len() - n {
-                        let (start, end) = (run.start() + words[i].0, run.start() + words[i + n - 1].1);
-                        if blocked(start, end, &quoted) {
-                            continue;
-                        }
-                        if compounds && (!compound_boundary(source, start, end) || source_intent(source, start, end)) {
-                            continue;
-                        }
-                        let text = &source[start..end];
-                        let fields: Vec<&str> = text.split_whitespace().collect();
-                        let letters = fields.concat();
-                        let pron = self.phones(&fields);
-                        let mut same = Vec::new();
-                        let mut matches = Vec::new();
-                        for id in &ids {
-                            if id.to_lowercase() == letters.to_lowercase() {
-                                same.push(id.clone());
+                ids.sort_unstable();
+                ids.dedup();
+                let ids_lower: Vec<(&str, String)> = ids.into_iter().map(|id| (id, id.to_lowercase())).collect();
+                for run in spoken_runs {
+                    let words: Vec<_> = WORDS.find_iter(run.as_str()).map(|w| (w.start(), w.end())).collect();
+                    for n in 2..=words.len().min(6) {
+                        for i in 0..=words.len() - n {
+                            let (start, end) = (run.start() + words[i].0, run.start() + words[i + n - 1].1);
+                            if blocked(start, end, &quoted) {
+                                continue;
                             }
-                            if let (Some(pron), Some(Some(known))) = (&pron, phones.get(id)) {
-                                if pron.iter().any(|ph| known.contains(ph)) {
-                                    matches.push(id.clone());
+                            if compounds && (!compound_boundary(source, start, end) || source_intent(source, start, end)) {
+                                continue;
+                            }
+                            let text = &source[start..end];
+                            let fields: Vec<&str> = text.split_whitespace().collect();
+                            let letters_lower = fields.concat().to_lowercase();
+                            let pron = if phonetic { self.phones(&fields) } else { None };
+                            let mut same = Vec::new();
+                            let mut matches = Vec::new();
+                            for &(id, ref id_lower) in &ids_lower {
+                                if *id_lower == letters_lower {
+                                    same.push(id.to_string());
+                                }
+                                if let (Some(pron), Some(Some(known))) = (&pron, phones.get(id)) {
+                                    if pron.iter().any(|ph| known.contains(ph)) {
+                                        matches.push(id.to_string());
+                                    }
                                 }
                             }
-                        }
-                        if !same.is_empty() {
-                            matches = same;
-                        }
-                        let matches = unique(matches);
-                        if !matches.is_empty() {
-                            hypotheses.push(Hypothesis {
-                                id: String::new(),
-                                start,
-                                end,
-                                source: text.to_string(),
-                                candidates: matches,
-                                status: String::new(),
-                                kind: "english-identifier".into(),
-                            });
+                            if !same.is_empty() {
+                                matches = same;
+                            }
+                            let matches = unique(matches);
+                            if !matches.is_empty() {
+                                hypotheses.push(Hypothesis {
+                                    id: String::new(),
+                                    start,
+                                    end,
+                                    source: text.to_string(),
+                                    candidates: matches,
+                                    status: String::new(),
+                                    kind: "english-identifier".into(),
+                                });
+                            }
                         }
                     }
                 }
             }
         }
-        let targets = unique(han_windows(&screen).into_iter().map(|(_, _, s)| s).collect());
-        // 按长度和第一个字的读音分桶，不用拿每个窗口和每个上下文窗口两两比
-        let mut index: HashMap<(usize, String), Vec<String>> = HashMap::new();
-        for target in &targets {
-            let first = target.chars().next().unwrap();
-            for reading in self.readings.get(&first).into_iter().flatten() {
-                let key = (target.chars().count(), toneless(reading).to_string());
-                index.entry(key).or_default().push(target.clone());
-            }
-        }
-        for (start, end, text) in han_windows(source) {
-            if blocked(start, end, &blocked_spans) || screen.contains(&text) {
-                continue;
-            }
-            let first = text.chars().next().unwrap();
-            let len = text.chars().count();
-            let mut possible = Vec::new();
-            for reading in self.readings.get(&first).into_iter().flatten() {
-                if let Some(list) = index.get(&(len, toneless(reading).to_string())) {
-                    possible.extend(list.iter().cloned());
+        // 先提取 source 里的汉字窗口及其 (长度, 首字无调读音) 需求集合，再零拷贝单遍过滤 32KB screen，
+        // 跳过 99%+ 与 source 毫无关系的屏幕窗口，消除数十万次 String 堆分配与 HashMap 插入。
+        let source_han: Vec<(usize, usize, &str, usize)> = han_window_slices(source)
+            .into_iter()
+            .filter(|&(start, end, text, _)| !blocked(start, end, &blocked_spans) && !screen.contains(text))
+            .collect();
+        if !source_han.is_empty() {
+            let mut len_mask: u8 = 0;
+            let mut needed_keys: HashSet<(usize, &str)> = HashSet::new();
+            for &(_, _, text, len) in &source_han {
+                len_mask |= 1u8 << len;
+                let first = text.chars().next().unwrap();
+                for reading in self.readings.get(&first).into_iter().flatten() {
+                    needed_keys.insert((len, toneless(reading)));
                 }
             }
-            let matches: Vec<String> = unique(possible).into_iter().filter(|t| self.matches(&text, t, false)).collect();
-            if !matches.is_empty() {
-                let exact = matches.iter().all(|t| self.matches(&text, t, true));
-                hypotheses.push(Hypothesis {
-                    id: String::new(),
-                    start,
-                    end,
-                    source: text,
-                    candidates: matches,
-                    status: String::new(),
-                    kind: if exact { "chinese-character-readings" } else { "chinese-segmental-readings" }.into(),
-                });
+            if !needed_keys.is_empty() {
+                let mut seen_targets: HashSet<&str> = HashSet::new();
+                let mut index: HashMap<(usize, &str), Vec<&str>> = HashMap::new();
+                for span in HAN.find_iter(&screen) {
+                    let s = span.as_str();
+                    let mut positions: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+                    positions.push(s.len());
+                    let char_count = positions.len() - 1;
+                    for n in 2..=6 {
+                        if (len_mask & (1u8 << n)) == 0 || char_count < n {
+                            continue;
+                        }
+                        for i in 0..=char_count - n {
+                            let slice = &s[positions[i]..positions[i + n]];
+                            let first = slice.chars().next().unwrap();
+                            let Some(readings) = self.readings.get(&first) else {
+                                continue;
+                            };
+                            let mut any_needed = false;
+                            for r in readings {
+                                if needed_keys.contains(&(n, toneless(r))) {
+                                    any_needed = true;
+                                    break;
+                                }
+                            }
+                            if !any_needed || !seen_targets.insert(slice) {
+                                continue;
+                            }
+                            for r in readings {
+                                let key = (n, toneless(r));
+                                if needed_keys.contains(&key) {
+                                    index.entry(key).or_default().push(slice);
+                                }
+                            }
+                        }
+                    }
+                }
+                for (start, end, text, len) in source_han {
+                    let first = text.chars().next().unwrap();
+                    let mut possible: Vec<&str> = Vec::new();
+                    for reading in self.readings.get(&first).into_iter().flatten() {
+                        if let Some(list) = index.get(&(len, toneless(reading))) {
+                            possible.extend(list.iter().copied());
+                        }
+                    }
+                    if possible.is_empty() {
+                        continue;
+                    }
+                    possible.sort_unstable();
+                    possible.dedup();
+                    let matches: Vec<String> = possible
+                        .into_iter()
+                        .filter(|t| self.matches(text, t, false))
+                        .map(str::to_string)
+                        .collect();
+                    if !matches.is_empty() {
+                        let exact = matches.iter().all(|t| self.matches(text, t, true));
+                        hypotheses.push(Hypothesis {
+                            id: String::new(),
+                            start,
+                            end,
+                            source: text.to_string(),
+                            candidates: matches,
+                            status: String::new(),
+                            kind: if exact { "chinese-character-readings" } else { "chinese-segmental-readings" }.into(),
+                        });
+                    }
+                }
             }
         }
 
@@ -404,8 +472,8 @@ fn toneless(reading: &str) -> &str {
     reading.trim_end_matches(|c: char| ('0'..='5').contains(&c))
 }
 
-/// 每一段连续汉字里 2 到 6 个字的窗口：(开始, 结束, 文字)。
-fn han_windows(s: &str) -> Vec<(usize, usize, String)> {
+/// 每一段连续汉字里 2 到 6 个字的零拷贝切片窗口：(开始, 结束, 文字切片, 字数)。
+fn han_window_slices(s: &str) -> Vec<(usize, usize, &str, usize)> {
     let mut out = Vec::new();
     for span in HAN.find_iter(s) {
         let text = span.as_str();
@@ -415,7 +483,7 @@ fn han_windows(s: &str) -> Vec<(usize, usize, String)> {
             let mut i = 0;
             while i + n < positions.len() {
                 let (start, end) = (span.start() + positions[i], span.start() + positions[i + n]);
-                out.push((start, end, s[start..end].to_string()));
+                out.push((start, end, &s[start..end], n));
                 i += 1;
             }
         }

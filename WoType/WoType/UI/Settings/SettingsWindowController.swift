@@ -37,7 +37,7 @@ struct SettingsSection {
                         keywords: ["shift", "中英", "大写", "标点", "顿号", "句号", "数字", "空格", "补全", "括号"],
                         makePage: { HabitsPage() }),
         SettingsSection(id: "engine", title: "拼音引擎", symbol: "cpu.fill", color: .systemIndigo, group: 1,
-                        keywords: ["引擎", "水杉", "万象", "整句模型", "大模型", "小模型", "语法模型", "词库", "更新", "云候选", "Google", "联网"],
+                        keywords: ["引擎", "水杉", "万象", "整句模型", "大模型", "小模型", "整句增强模型", "词库", "更新", "云候选", "Google", "联网"],
                         makePage: { EnginePage() }),
         SettingsSection(id: "pinyin", title: "拼音设置", symbol: "character.textbox", color: .systemBlue, group: 1,
                         keywords: ["模糊音", "纠错", "按错", "双拼", "小鹤", "自然码", "繁体", "颜文字", "符号", "拆字", "部件", "删词", "学错", "调频"],

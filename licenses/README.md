@@ -39,3 +39,14 @@ Easydict 是 GPL-3.0，`Easydict-GPL-3.0.txt` 是它仓库 LICENSE 的原文（`
 翻译窗口的按钮图标（`Assets.xcassets/Lucide`）取自 lucide-icons/lucide：brush-cleaning、volume-2、circle-pause、copy、
 check、log-in、corner-down-left、chevron-down、rotate-cw、arrow-right-left、ban、circle-stop、info。Lucide 是 ISC；其中 check、chevron-down、info
 源自 Feather（MIT，Cole Bemis），两份许可都在同一个 LICENSE 里。`Lucide-ISC.txt` 是它仓库 LICENSE 的原文（`f8feea7a`，2026-11-17）。
+
+## CC-BY-SA-4.0.txt
+
+WowType 的整句增强模型 `nnlm.bin`（万象引擎）的许可证 CC BY-SA 4.0 全文，2026-11-29 取自 https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt 。
+`scripts/engines/wanxiang/engine.sh` 把出处和它拼成 `wowtype-nnlm-CC-BY-SA-4.0.txt`。
+
+## voicekey/
+
+离线识别小程序 wotype-asr（`engine/asr/`）的推理代码来自 [VoiceKey](https://github.com/J3n5en/voicekey)
+`65bb5cf`（Apache-2.0）：`src/wechat/` 取自它的 `crates/wtlocal/src/`，`csrc/` 取自 `Sources/CHanbao/`。
+`voicekey-Apache-2.0.txt` 是它仓库根目录的 LICENSE 原文（2026-11-29 取）。

@@ -137,16 +137,16 @@ nonisolated enum EngineCatalog {
     static let wanxiang = EngineInfo(
         id: "wanxiang", name: "万象", symbol: "character.book.closed.fill", tint: "green",
         summary: "整句更准，常用词靠前，选过的往前排。",
-        help: "万象拼音的 Rime 方案（librime），词库、学词和整句都照万象。语法模型要另外下载（约 400 MB）。",
+        help: "万象拼音的 Rime 方案（librime），词库、学词都照万象，整句用 WowType 的整句增强模型重排（随 App 带）。",
         onboarding: "整句准，选过的词往前排，日期、符号等玩法多。",
         tagline: "词库大，按前后文给候选排序",
         bundled: true,
         fuzzyGroups: [
-            // 万象方案自带的 10 组（wanxiang_algebra.yaml 的 模糊音_*，WanxiangProfile.fuzzyNames）
+            // 声母 8 组 + 韵母 5 组（含 an/ian/uan 前后鼻音，写在 wotype_fuzzy.yaml 里用 fuzz 降权）
             (.initial, ["z=zh", "c=ch", "s=sh", "g=k", "h=f", "n=l", "r=l", "r=y"].map(FuzzyRule.init)),
-            (.final, ["en=eng", "in=ing"].map(FuzzyRule.init)),
+            (.final, ["an=ang", "en=eng", "in=ing", "ian=iang", "uan=uang"].map(FuzzyRule.init)),
         ],
-        fuzzyNote: "模糊得来的字和本来的字按词频混排，不降低排序（开了 z = zh 后打 zi，首选是「只」）。",
+        fuzzyNote: "精确拼音优先排在前面，高频模糊词和整句照常能一次打出。",
         correctionDetail: "zhognguo 也能打出「中国」，整句会没有关着准。",
         correctionHelp: "万象的纠错：按成相邻的键、两个键按反，也能认出你想打的拼音。\n\n代价是整句首选准确率低一些、打字稍慢，所以默认关。",
         shuangpinProfiles: msimeProfiles,
@@ -155,7 +155,7 @@ nonisolated enum EngineCatalog {
             + "会记成一个新词「提价哦」，下次排在「提交」前面。\n\n"
             + "这种词库里没有、纯学出来的词，候选右上角有个小圆点。按 ⇧⌫（或 ⇧⌦）删掉高亮的这个词，以后就不再出现。\n\n"
             + "没有小圆点的是词库里本来就有的词：按 ⇧⌫ 只是把学到的排位清掉，词还在原来的位置。",
-        slashNote: "万象里 / 用来打 /sj 时间、/sym 符号，这一项不起作用。",
+        slashNote: nil,
         quickPhraseKey: false,
         autoUpdatesLexicon: true,
         // 纠错默认关：开了整句首选掉 6～7 个点、每键慢一倍
@@ -183,7 +183,7 @@ nonisolated enum EngineCatalog {
         traditional: false,
         learnedWordsHelp: "Nova 会记住你选过的词，常用的排到前面。按空格上屏整句不算选词，不会学。\n\n"
             + "词库里没有、纯学出来的词，候选右上角有个小圆点。按 ⇧⌫（或 ⇧⌦）删掉高亮的这个词，以后就不再出现。",
-        slashNote: "Nova 里 / 用来打 /fh 这类符号表，这一项暂时不起作用。",
+        slashNote: nil,
         quickPhraseKey: false,
         autoUpdatesLexicon: false,
         // 纠错默认开：Nova 的评测数字是开着测的

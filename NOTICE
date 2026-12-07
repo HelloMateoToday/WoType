@@ -210,7 +210,22 @@ Button icons of the translation window (Assets.xcassets/Lucide). Full license:
 licenses/lucide.
 
 --------------------------------------------------------------------------------
+VoiceKey — https://github.com/J3n5en/voicekey
+License: Apache License 2.0 (voicekey-Apache-2.0.txt in Licenses)
+Commit: 65bb5cff8929b84e45b0dc31d04d105e7c36e64c (2026-11-23)
+
+The offline speech recognition helper wotype-asr (engine/asr) contains code
+from VoiceKey: the WeChat offline model inference (engine/asr/src/wechat, from
+crates/wtlocal) and the loader that runs Doubao's Android recognition library
+on macOS (engine/asr/csrc, from Sources/CHanbao). Each file names its source;
+local changes are noted at the top of the changed files. Apache-2.0 code may
+be combined with this AGPLv3 work.
+
+--------------------------------------------------------------------------------
 Models (downloaded by the user, not distributed with WoType)
 Qwen3-ASR 1.7B (mlx-community/Qwen3-ASR-1.7B-8bit), Qwen3.5-2B
 (mlx-community/Qwen3.5-2B-4bit) — License: Apache-2.0
 Wanxiang grammar model (wanxiang-lts-zh-hans.gram, RIME-LMDG) — License: CC BY 4.0
+WeChat Input Method offline speech model (Tencent) and Doubao Input Method
+offline speech model and libraries (ByteDance) — proprietary; imported by the
+user from the official files, never distributed with WoType

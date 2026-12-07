@@ -3,7 +3,7 @@
 //  WoType
 //
 //  一次听写的识别器：VoiceController 只用这几个动作，本机（StreamingRecognizer）、
-//  体验渠道（TrialRecognizers/）和以后的云端官方接口各自实现。
+//  离线模型（OfflineRecognizer）和云端官方接口各自实现。
 //
 
 import Foundation
@@ -27,24 +27,24 @@ extension StreamingRecognizer: SpeechRecognizer {
     var recording: [Float]? { nil }
 }
 
-/// 识别方式（Config.voiceRecognizer）：本机、添加的某个云端识别（CloudSpeechModel 的 id），或某个体验渠道。
-/// 存成字符串（local、cloud.<id>、trial.qwen），认不得的（比如以后删掉的渠道）读成本机。
+/// 识别方式（Config.voiceRecognizer）：本机、添加的某个云端识别（CloudSpeechModel 的 id），或某个离线模型（微信、豆包）。
+/// 存成字符串（local、cloud.<id>、offline.wechat），认不得的读成本机。
 nonisolated enum VoiceRecognizer: Equatable, Codable, Sendable {
     case local
     case cloud(String)
-    case trial(TrialChannel)
+    case offline(OfflineModel)
 
     var name: String {
         switch self {
         case .local: "local"
         case .cloud(let id): "cloud." + id
-        case .trial(let channel): "trial." + channel.rawValue
+        case .offline(let model): "offline." + model.rawValue
         }
     }
 
     init(name: String) {
-        if name.hasPrefix("trial."), let channel = TrialChannel(rawValue: String(name.dropFirst("trial.".count))) {
-            self = .trial(channel)
+        if name.hasPrefix("offline."), let model = OfflineModel(rawValue: String(name.dropFirst("offline.".count))) {
+            self = .offline(model)
         } else if name.hasPrefix("cloud."), name.count > "cloud.".count {
             self = .cloud(String(name.dropFirst("cloud.".count)))
         } else {

@@ -13,6 +13,7 @@
 //  - 结束时取消还在跑的草稿，把没定稿的声音全部识别（超过 25 秒再切），开头和结尾都不丢。
 //
 
+import Accelerate
 import Foundation
 
 /// 声音的小工具（segments.go）。
@@ -22,49 +23,60 @@ enum VoicePCM {
 
     /// 有没有一个 20 ms 的片段到了说话门限。比 20 ms 短的算一段。
     /// 非有限数是坏数据，不是安静：Qwen3 识别安静的声音时会把系统提示里的热词念出来。
+    /// 用 vDSP_measqv SIMD 向量化计算均方能量（含 NaN/Inf 时均方结果必为非有限数）。
     static func classify(_ samples: [Float]) -> (speech: Bool, invalid: Bool) {
         let window = 16_000 / 50
-        guard !samples.isEmpty else { return (false, false) }
-        let step = min(window, samples.count)
+        let count = samples.count
+        guard count > 0 else { return (false, false) }
+        let step = min(window, count)
+        let floorSq = speechFloor * speechFloor
         var speech = false
-        var start = 0
-        while start < samples.count {
-            let end = min(start + step, samples.count)
-            var energy: Double = 0
-            for sample in samples[start..<end] {
-                if !sample.isFinite { return (false, true) }
-                energy += Double(sample) * Double(sample)
+        var invalid = false
+        samples.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            var start = 0
+            while start < count {
+                let len = min(step, count - start)
+                var meanSq: Float = 0
+                vDSP_measqv(base.advanced(by: start), 1, &meanSq, vDSP_Length(len))
+                if !meanSq.isFinite {
+                    invalid = true
+                    return
+                }
+                if meanSq >= floorSq { speech = true }
+                start += len
             }
-            if (energy / Double(end - start)).squareRoot() >= Double(speechFloor) { speech = true }
-            start = end
         }
-        return (speech, false)
+        return invalid ? (false, true) : (speech, false)
     }
 
     /// 把声音切成每段不超过 limit 秒，切在每段后三分之一里能量最低的那个 20 ms 窗口中间。
     static func splitAtQuiet(_ samples: [Float], rate: Int, limit: Int) -> [[Float]] {
         let window = rate / 50
-        let max = rate * limit
-        var rest = samples[...]
+        let maxLen = rate * limit
+        var restStart = 0
+        let total = samples.count
         var out: [[Float]] = []
-        while rest.count > max {
-            let base = rest.startIndex
-            var best = max
-            var bestEnergy: Float = -1
-            var start = max * 2 / 3
-            while start + window <= max {
-                var energy: Float = 0
-                for s in rest[(base + start)..<(base + start + window)] { energy += s * s }
-                if bestEnergy < 0 || energy < bestEnergy {
-                    best = start + window / 2
-                    bestEnergy = energy
+        samples.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            while total - restStart > maxLen {
+                var best = maxLen
+                var bestEnergy: Float = -1
+                var start = maxLen * 2 / 3
+                while start + window <= maxLen {
+                    var meanSq: Float = 0
+                    vDSP_measqv(base.advanced(by: restStart + start), 1, &meanSq, vDSP_Length(window))
+                    if bestEnergy < 0 || meanSq < bestEnergy {
+                        best = start + window / 2
+                        bestEnergy = meanSq
+                    }
+                    start += window
                 }
-                start += window
+                out.append(Array(samples[restStart..<(restStart + best)]))
+                restStart += best
             }
-            out.append(Array(rest[base..<(base + best)]))
-            rest = rest[(base + best)...]
         }
-        if !rest.isEmpty { out.append(Array(rest)) }
+        if restStart < total { out.append(Array(samples[restStart..<total])) }
         return out
     }
 
@@ -101,11 +113,21 @@ enum VoicePCM {
     }
 
     static func int16Data(_ samples: [Float]) -> Data {
-        var data = Data(count: samples.count * 2)
-        data.withUnsafeMutableBytes { raw in
-            let out = raw.bindMemory(to: Int16.self)
-            for (i, s) in samples.enumerated() {
-                out[i] = Int16(max(-1, min(1, s)) * 32767).littleEndian
+        let count = samples.count
+        guard count > 0 else { return Data() }
+        var data = Data(count: count * 2)
+        var lo: Float = -1.0
+        var hi: Float = 1.0
+        var scale: Float = 32767.0
+        var clipped = [Float](repeating: 0, count: count)
+        samples.withUnsafeBufferPointer { src in
+            guard let base = src.baseAddress else { return }
+            vDSP_vclip(base, 1, &lo, &hi, &clipped, 1, vDSP_Length(count))
+            vDSP_vsmul(clipped, 1, &scale, &clipped, 1, vDSP_Length(count))
+            data.withUnsafeMutableBytes { raw in
+                guard let dst = raw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
+                // Apple Silicon / x86_64 macOS 均为小端，vDSP_vfix16 直接向零截断转为 Int16（与 Swift Int16(float) 语义完全一致）
+                vDSP_vfix16(clipped, 1, dst, 1, vDSP_Length(count))
             }
         }
         return data
@@ -148,10 +170,16 @@ final class StreamingRecognizer {
         if closed || finishing { throw VoiceService.Failure.rejected }
         if let failure { throw failure }
         samples.append(contentsOf: frame)
-        var energy: Double = 0
-        for sample in frame { energy += Double(sample) * Double(sample) }
+        var meanSq: Float = 0
+        if !frame.isEmpty {
+            frame.withUnsafeBufferPointer { buf in
+                if let base = buf.baseAddress {
+                    vDSP_measqv(base, 1, &meanSq, vDSP_Length(buf.count))
+                }
+            }
+        }
         // -42 dBFS RMS 加 800 ms 安静界定一段，开头和结尾的声音都不丢；真正的切点在停顿的正中间
-        if !frame.isEmpty && (energy / Double(frame.count)).squareRoot() >= Double(VoicePCM.speechFloor) {
+        if !frame.isEmpty && meanSq >= VoicePCM.speechFloor * VoicePCM.speechFloor {
             speech = true
             quiet = 0
         } else {

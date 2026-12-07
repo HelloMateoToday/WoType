@@ -683,17 +683,71 @@ final class MsimeSession {
         return (gridItems[start..<gridRowRange(last - 1).upperBound], rows, start)
     }
 
-    /// 把高亮移到水杉序号为 target 的候选：一个一个移，直到到了为止（路上的占位行由 skipPlaceholder 跳过，
-    /// 按固定步数移会多走一步）。
+    /// 把高亮移到水杉序号为 target 的候选：远距离先按页跳（一次跨 pageSize 格），
+    /// 中间步骤只调底层命令、不建快照也不重排网格，到位后再统一更新一次快照和定时器。
     private func moveHighlight(to target: Int) -> Snapshot? {
-        var result: Snapshot?
-        for _ in 0..<512 {
-            guard let highlighted = view.highlighted, highlighted != target else { break }
-            guard let next = command(highlighted < target ? .nextCandidate : .previousCandidate),
-                  view.highlighted != highlighted else { break }
-            result = next
+        guard let initial = view.highlighted, initial != target else {
+            return snapshot(handled: true)
         }
-        return result ?? snapshot(handled: true)
+        struct HighlightOnly: Decodable {
+            struct Candidate: Decodable {
+                struct ID: Decodable { let index: Int }
+                let id: ID
+                let highlighted: Bool
+            }
+            struct View: Decodable {
+                let pageSize: Int
+                let candidates: [Candidate]
+                var highlighted: Int? { candidates.first(where: \.highlighted)?.id.index }
+            }
+            let view: View
+        }
+        var current = initial
+        var pageSize = max(view.pageSize, 1)
+        var lastRaw: Data?
+        for _ in 0..<512 {
+            if current == target { break }
+            let diff = target - current
+            let cmd: MsimeCommand
+            if diff >= pageSize, pageSize > 1 {
+                cmd = .nextPage
+            } else if -diff >= pageSize, pageSize > 1 {
+                cmd = .previousPage
+            } else {
+                cmd = diff > 0 ? .nextCandidate : .previousCandidate
+            }
+            guard let ptr = msime_client_command(handle, cmd.rawValue) else { break }
+            let rawData = Data(bytes: ptr, count: strlen(ptr))
+            msime_client_string_free(ptr)
+            guard let envelope = try? Self.decoder.decode(LightEnvelope<HighlightOnly>.self, from: rawData),
+                  envelope.ok, let light = envelope.value, let next = light.view.highlighted else { break }
+            if next == current {
+                // 按页跳到最后一页不动时，退回单步尝试
+                if cmd == .nextPage || cmd == .previousPage {
+                    pageSize = 1
+                    continue
+                }
+                break
+            }
+            lastRaw = rawData
+            current = next
+            pageSize = max(light.view.pageSize, 1)
+            // 如果按页跳刚好越过 target，接下来的迭代会往回单步微调到 target
+        }
+        if let lastRaw,
+           let envelope = try? Self.decoder.decode(LightEnvelope<MsimeTransition>.self, from: lastRaw),
+           envelope.ok, let finalTransition = envelope.value {
+            view = finalTransition.view
+            skipPlaceholder()
+            scheduleSettle()
+            scheduleCloud()
+        }
+        return snapshot(handled: true)
+    }
+
+    private struct LightEnvelope<Value: Decodable>: Decodable {
+        let ok: Bool
+        let value: Value?
     }
 
     // MARK: - 停顿后重排
